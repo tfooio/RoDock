@@ -9,7 +9,7 @@ using System.Windows.Shell;
 
 namespace RoDock;
 
-/// The one switch for all UI motion, saved in the settings and shown as "Motion" in the right rail.
+/// The one switch for all UI motion, saved in the settings and shown as "Motion" in the sidebar.
 /// Every animation here is a short one-shot on a render transform or opacity, so none of them touches layout, and each does nothing when motion is off.
 /// Animations run at 60 fps (see Program.Main). Keep them one-shot: a looping animation would cost CPU all the time, and 30 fps was tried and looked choppy.
 ///
@@ -97,12 +97,12 @@ public class Animations : INotifyPropertyChanged
         Animate(s, ScaleTransform.ScaleYProperty, down ? .97 : 1, down ? 90 : 140, down);
     }
 
-    /// Switch knob: the Setters in SwitchBox flip it to its new side at once, this starts it from the old side (18 px away), ease-in-out, stretched 12% on the way.
+    /// Switch knob: the Setters in SwitchBox flip it to its new side at once, this starts it from the old side (20 px away: 51 wide, 27 knob, 2 margins), ease-in-out, stretched 12% on the way.
     static void Thumb(object sender, RoutedEventArgs e)
     {
         var c = (CheckBox)sender;
         if (!State.On || !c.IsLoaded || c.Template.FindName("slide", c) is not TranslateTransform slide) return;
-        Run(slide, TranslateTransform.XProperty, c.IsChecked == true ? -18 : 18, 0, 0, 200, InOut);
+        Run(slide, TranslateTransform.XProperty, c.IsChecked == true ? -20 : 20, 0, 0, 200, InOut);
         ((ScaleTransform)c.Template.FindName("stretch", c)).BeginAnimation(ScaleTransform.ScaleXProperty, Keys(null, (1, 0), (1.12, 100), (1, 200)));
     }
 

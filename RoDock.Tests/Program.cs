@@ -266,11 +266,11 @@ static void RunPreview(string outDir)
         Velopack.VelopackApp.Build().Run(); // the real app does this in Program.Main
         var app = new RoDock.App();
         app.InitializeComponent();
-        foreach (var mode in new[] { "full", "simple", "empty", "ink", "midnight", "rose", "themes" })
+        foreach (var mode in new[] { "full", "light", "simple", "empty", "midnight", "themes", "add", "account", "discord", "tall" })
         {
             var simple = mode == "simple";
             var custom = new Theme("Custom", "#102A43", "#1B3B5A", "#0B1F33", "#FF7A59", "#FFFFFF");
-            var themeName = mode switch { "ink" => "Ink", "midnight" => "Midnight", "rose" => "Rose", "themes" => "Custom", _ => null };
+            var themeName = mode switch { "light" => "Light", "midnight" => "Midnight", "themes" => "Custom", _ => null };
             var dir = Path.Combine(Path.GetTempPath(), "rl-preview-" + Guid.NewGuid());
             Directory.CreateDirectory(dir);
             var store = new Store(Path.Combine(dir, "accounts.dat"));
@@ -302,6 +302,10 @@ static void RunPreview(string outDir)
                 a[3].Report("Set a Place ID first", Kind.Bad);
             }
             if (mode == "themes") w.ThemeToggle.IsChecked = true;
+            if (mode == "add") w.AddPanel.Visibility = Visibility.Visible;
+            if (mode == "discord") w.DiscordPanel.Visibility = Visibility.Visible;
+            if (mode == "account") w.HeroGear.IsChecked = true;
+            if (mode == "tall") w.Height = 1500; // the whole dashboard, not just the first screen
             w.UpdateText.Text = "Update to 0.2.0";
             w.UpdateToast.Visibility = Visibility.Visible;
             Wait(6000);
@@ -364,7 +368,7 @@ static void RunMotionCheck()
         Directory.CreateDirectory(dir);
         var store = new Store(Path.Combine(dir, "accounts.dat"));
         store.Save([new Account { Name = "a", Cookie = "x", UserId = 1, PlaceId = 1 }]);
-        File.WriteAllText(Path.Combine(dir, "settings.json"), System.Text.Json.JsonSerializer.Serialize(new Settings(false, false, null, "Ink", null)));
+        File.WriteAllText(Path.Combine(dir, "settings.json"), System.Text.Json.JsonSerializer.Serialize(new Settings(false, false, null, "Dark", null)));
         var w = new MainWindow(store, Path.Combine(dir, "settings.json")) { Left = -5000, Top = 0, ShowInTaskbar = false, WindowStartupLocation = WindowStartupLocation.Manual };
         w.Show();
         void Fail(string what) { Console.WriteLine("FAIL: " + what); Environment.Exit(1); }
@@ -463,7 +467,7 @@ static void RunFpsProbe()
             new Account { Name = "Shedletsky", Cookie = "x", UserId = 261, PlaceId = 4924922222 },
             new Account { Name = "Roblox", Cookie = "x", UserId = 1, PlaceId = 920587237 },
         ]);
-        File.WriteAllText(Path.Combine(dir, "settings.json"), System.Text.Json.JsonSerializer.Serialize(new Settings(false, false, null, "Ink", null)));
+        File.WriteAllText(Path.Combine(dir, "settings.json"), System.Text.Json.JsonSerializer.Serialize(new Settings(false, false, null, "Dark", null)));
         var w = new MainWindow(store, Path.Combine(dir, "settings.json")) { Left = -5000, Top = 0, ShowInTaskbar = false, WindowStartupLocation = WindowStartupLocation.Manual };
         w.Show();
         Wait(4000);

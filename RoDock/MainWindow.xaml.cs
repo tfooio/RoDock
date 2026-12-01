@@ -57,10 +57,15 @@ public partial class MainWindow : Window
         _history = new History(Path.Combine(Path.GetDirectoryName(settingsPath)!, "history.json"));
         InitializeComponent();
 
-        // Entrances: whatever becomes visible eases in. Popovers grow from 0.95 at their trigger instead of rising.
-        foreach (UIElement p in new UIElement[] { DashView, EmptyView, SimpleView, ThemePanel, AddPanel, DiscordPanel, RobloxSettingsPanel, UpdateToast })
+        // Entrances: whatever becomes visible eases in. Sheets rise further than views, and the dimmed screen behind them fades. Popovers grow from 0.95 at their trigger instead of rising.
+        foreach (UIElement p in new UIElement[] { DashView, EmptyView, SimpleView, UpdateToast })
             p.IsVisibleChanged += (s, e) => { if (e.NewValue is true) RoDock.Animations.Enter((UIElement)s); };
-        HeroSettings.IsVisibleChanged += (_, e) => { if (e.NewValue is true) RoDock.Animations.Enter(HeroSettings, rise: 0, scale: .95, origin: new Point(1, 0)); };
+        foreach (var p in Sheet)
+            p.IsVisibleChanged += (s, e) =>
+            {
+                if (e.NewValue is true) RoDock.Animations.Enter((UIElement)s, rise: 24);
+                SyncScrim();
+            };
         PickerPop.Opened += (_, _) => RoDock.Animations.Enter(Picker, rise: 0, scale: .95, origin: new Point(.5, 0));
 
         try { foreach (var a in _store.Load()) Hook(a); }
@@ -112,6 +117,35 @@ public partial class MainWindow : Window
         _updateTimer.Tick += async (_, _) => await CheckUpdate();
         _updateTimer.Start();
         _ = CheckUpdate(); // also at every launch
+    }
+
+    // ---- sheets ----
+
+    UIElement[] Sheet => [ThemePanel, AddPanel, DiscordPanel, RobloxSettingsPanel, HeroSettings];
+
+    bool AnySheet => Sheet.Any(p => p.Visibility == Visibility.Visible);
+
+    void SyncScrim()
+    {
+        if (AnySheet == (Scrim.Visibility == Visibility.Visible)) return;
+        Scrim.Visibility = AnySheet ? Visibility.Visible : Visibility.Collapsed;
+        if (AnySheet) RoDock.Animations.Enter(Scrim, rise: 0);
+    }
+
+    void CloseSheets()
+    {
+        AddPanel.Visibility = DiscordPanel.Visibility = RobloxSettingsPanel.Visibility = Visibility.Collapsed;
+        ThemeToggle.IsChecked = HeroGear.IsChecked = false; // these two panels follow their buttons
+    }
+
+    void Sheet_Done(object s, RoutedEventArgs e) => CloseSheets();
+    void Scrim_Click(object s, MouseButtonEventArgs e) => CloseSheets();
+
+    void Window_PreviewKeyDown(object s, KeyEventArgs e)
+    {
+        if (e.Key != Key.Escape || !AnySheet) return;
+        CloseSheets();
+        e.Handled = true;
     }
 
     // ---- title bar (the window has no native one) ----
@@ -175,7 +209,7 @@ public partial class MainWindow : Window
                 if (a.StatusKind == Kind.Working && last is Kind.Good or Kind.Warn) { _history.Rejoin(); RefreshCharts(); }
                 last = a.StatusKind;
                 _feed.Insert(0, new FeedItem($"{a.Name}: {a.Status}", DateTime.Now.ToString("HH:mm"), a.StatusKind));
-                if (_feed.Count > 30) _feed.RemoveAt(30);
+                if (_feed.Count > 8) _feed.RemoveAt(8);
                 RefreshSubtitle();
             }
             if (e.PropertyName == nameof(Account.PrivateServerLink) && Regex.Match(a.PrivateServerLink, @"/games/(\d+)") is { Success: true } m && long.TryParse(m.Groups[1].Value, out var id))
@@ -230,7 +264,7 @@ public partial class MainWindow : Window
     {
         var inGame = _accounts.Count(a => a.StatusKind == Kind.Good);
         GreetRun.Text = ListRadio.IsChecked == true ? "Accounts" : "Dashboard";
-        CountRun.Text = _accounts.Count == 0 ? "" : $"   {inGame} of {_accounts.Count} in game";
+        CountRun.Text = _accounts.Count == 0 ? "" : $"{inGame} of {_accounts.Count} in game";
         DockCount.Text = $"{_accounts.Count} account{(_accounts.Count == 1 ? "" : "s")}";
         LineNote.Text = $"Now {inGame} of {_accounts.Count}";
         RefreshCharts(); // the four numbers follow the live status
@@ -245,7 +279,7 @@ public partial class MainWindow : Window
         ThemeList.ItemsSource = _themes.Select(t => new ThemeChip(t.Name, Solid(t.Bg), Solid(t.Card), Solid(t.Accent), t.Name == _theme.Name)).ToList();
         if (slots)
         {
-            string[] labels = ["Background", "Panels", "Rails & hero", "Accent", "Text"];
+            string[] labels = ["Background", "Cards", "Sidebar", "Accent", "Text"];
             Slots.ItemsSource = Theme.Slots.Select((k, i) =>
             {
                 var hex = _theme.Get(k);
@@ -480,7 +514,7 @@ public partial class MainWindow : Window
         DashView.Visibility = !simple && !empty ? Visibility.Visible : Visibility.Collapsed;
         EmptyView.Visibility = !simple && empty ? Visibility.Visible : Visibility.Collapsed;
         SimpleView.Visibility = SimpleActions.Visibility = simple ? Visibility.Visible : Visibility.Collapsed;
-        TitleText.FontSize = simple ? 20 : 28;
+        Bulk.Visibility = empty ? Visibility.Collapsed : Visibility.Visible; // nothing to start or stop yet
         GreetRun.Text = simple ? "Accounts" : "Dashboard"; // the dashboard has its own "Accounts" heading, so the page can't be called that too
     }
 

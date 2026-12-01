@@ -24,12 +24,13 @@ public static class Themes
 {
     public static readonly Theme[] Presets =
     [
-        new("Ink", "#0E131C", "#141B26", "#0A0E15", "#7DB2F2", "#E8EEF7"),
-        new("Dusty blue", "#3A5878", "#2B4666", "#1E3552", "#8CC4FF", "#F4F8FF"),
-        new("Midnight", "#14161F", "#1D2030", "#0D0F16", "#7C8CFF", "#EEF0FA"),
-        new("Forest", "#2F4A3F", "#243A31", "#182A22", "#7EE0A6", "#F1F8F3"),
-        new("Rose", "#5A3547", "#46293A", "#321C2A", "#FF9CC2", "#FFF3F8"),
-        new("Sunset", "#4A3A33", "#3A2D27", "#271E1A", "#FFB05C", "#FFF6EE"),
+        // iOS system colours: grouped background, secondary grouped background, sidebar, tint, label. Dark and Light are the two system looks; the rest only change the tint.
+        new("Dark", "#000000", "#1C1C1E", "#121214", "#0A84FF", "#FFFFFF"),
+        new("Light", "#F2F2F7", "#FFFFFF", "#E8E8ED", "#007AFF", "#000000"),
+        new("Midnight", "#05060F", "#14172B", "#0B0D1E", "#7D7AFF", "#F2F3FF"),
+        new("Forest", "#000000", "#1C1C1E", "#121214", "#30D158", "#FFFFFF"),
+        new("Rose", "#000000", "#1C1C1E", "#121214", "#FF375F", "#FFFFFF"),
+        new("Amber", "#000000", "#1C1C1E", "#121214", "#FF9F0A", "#FFFFFF"),
     ];
 
     /// Presets (or their saved edits) followed by the user's own themes.
@@ -57,7 +58,8 @@ public static class Themes
     public static void Apply(Theme t)
     {
         Color bg = Parse(t.Bg), card = Parse(t.Card), deep = Parse(t.Deep), accent = Parse(t.Accent), text = Parse(t.Text);
-        var muted = Mix(text, bg, 0.22);
+        var muted = Mix(text, bg, 0.40); // iOS secondary label is the label colour at about 60%
+        var light = Luma(bg) > 0.5;
         // Ink is what sits on light text-coloured buttons and on the dark overlays: dark for light text, white for dark text.
         var ink = Luma(text) > 0.5 ? Mix(deep, Colors.Black, 0.45) : Colors.White;
 
@@ -66,13 +68,21 @@ public static class Themes
         Set("Bg", bg); Set("Card", card); Set("Deep", deep); Set("Accent", accent); Set("Text", text);
         Set("Muted", muted);
         Set("Ink", ink);
+        Set("OnAccent", Luma(accent) > 0.75 ? Color.FromRgb(0x1C, 0x1C, 0x1E) : Colors.White);
+        // A sheet and the cells inside it: grey sheet with white cells in light, the card colour with a lifted cell in dark.
+        Set("Sheet", light ? bg : card);
+        Set("Cell", light ? card : Mix(card, text, 0.07));
+        // iOS system green, orange and red, darker in light mode
+        Set("Good", light ? Color.FromRgb(0x34, 0xC7, 0x59) : Color.FromRgb(0x30, 0xD1, 0x58));
+        Set("Warn", light ? Color.FromRgb(0xFF, 0x95, 0x00) : Color.FromRgb(0xFF, 0x9F, 0x0A));
+        Set("Bad", light ? Color.FromRgb(0xFF, 0x3B, 0x30) : Color.FromRgb(0xFF, 0x45, 0x3A));
         Set("Scrim", Alpha(ink, 0.82));
         Set("Raised", Mix(card, text, 0.07));
         Set("Neutral", Mix(card, text, 0.22));
         Set("CardHi", Mix(card, text, 0.12));
         Set("BarDim", Mix(card, accent, 0.7));
-        Set("Idle", Mix(muted, card, 0.35));
-        Set("TextSoft", Alpha(text, 0.16)); Set("TextEdge", Alpha(text, 0.35)); Set("TextFaint", Alpha(text, 0.10)); Set("Line", Alpha(text, 0.09));
+        Set("Idle", Mix(text, bg, 0.50)); // system grey
+        Set("TextSoft", Alpha(text, 0.16)); Set("TextEdge", Alpha(text, 0.35)); Set("TextFaint", Alpha(text, 0.10)); Set("Line", Alpha(text, 0.14));
         Set("AccentSoft", Alpha(accent, 0.18)); Set("AccentFill", Alpha(accent, 0.20));
         Set("DeepDim", Alpha(deep, 0.65)); Set("DeepOverlay", Alpha(deep, 0.95));
     }
