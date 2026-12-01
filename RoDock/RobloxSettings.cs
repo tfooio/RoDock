@@ -8,7 +8,7 @@ public class RobloxSettings(string robloxFile, string savedFile)
 {
     public static readonly RobloxSettings Default = new(
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Roblox", "GlobalBasicSettings_13.xml"),
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "RoDock", "roblox-settings.xml"));
+        Path.Combine(Environment.GetEnvironmentVariable("RODOCK_DATA") ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "RoDock"), "roblox-settings.xml")); // RODOCK_DATA: a scratch run never sees the real saved profile
 
     public bool HasSaved => File.Exists(savedFile);
 

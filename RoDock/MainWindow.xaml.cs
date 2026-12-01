@@ -229,7 +229,7 @@ public partial class MainWindow : Window
     void RefreshSubtitle()
     {
         var inGame = _accounts.Count(a => a.StatusKind == Kind.Good);
-        GreetRun.Text = "Docks";
+        GreetRun.Text = ListRadio.IsChecked == true ? "Accounts" : "Dashboard";
         CountRun.Text = _accounts.Count == 0 ? "" : $"   {inGame} of {_accounts.Count} in game";
         DockCount.Text = $"{_accounts.Count} account{(_accounts.Count == 1 ? "" : "s")}";
         LineNote.Text = $"Now {inGame} of {_accounts.Count}";
@@ -341,22 +341,10 @@ public partial class MainWindow : Window
         Ranks.ItemsSource = minutes.Select((kv, i) => new Rank(_accounts.First(a => a.UserId == kv.Key).Name, $"{kv.Value / 60.0:0.#} h", (double)kv.Value / minutes[0].Value, i == 0 ? accent : neutral)).ToList();
         RankTotal.Text = $"{total / 60.0:0.#} h, 7 days";
 
-        // Four numbers.
+        // Two numbers. "In game now" is already in the title and the tiles, and the total time online sits in the ranked list.
         var rejoins = _history.RejoinsPerDay(7).Sum(d => d.Rejoins);
-        var parts = new List<string>();
-        var launching = _accounts.Count(a => a.StatusKind == Kind.Working);
-        var retrying = _accounts.Count(a => a.Running && a.StatusKind is Kind.Warn or Kind.Bad);
-        var stopped = _accounts.Count(a => !a.Running);
-        if (launching > 0) parts.Add($"{launching} launching");
-        if (retrying > 0) parts.Add($"{retrying} retrying");
-        if (stopped > 0) parts.Add($"{stopped} stopped");
-        Stats.ItemsSource = new[]
-        {
-            new StatVm("In game now", $"{inGame} of {_accounts.Count}", parts.Count > 0 ? string.Join(", ", parts) : "All running"),
-            new StatVm("In game, 24 hours", $"{Math.Round(100 * hourly.Average() / max)}%", "Average across accounts"),
-            new StatVm("Rejoins, 7 days", rejoins.ToString(), $"{rejoins / 7.0:0.#} a day"),
-            new StatVm("Time online, 7 days", $"{total / 60.0:0.#} h", $"{minutes.Count} account{(minutes.Count == 1 ? "" : "s")}"),
-        };
+        StatUptime.DataContext = new StatVm("In game, 24 hours", $"{Math.Round(100 * hourly.Average() / max)}%", "Average across accounts");
+        StatRejoins.DataContext = new StatVm("Rejoins, 7 days", rejoins.ToString(), $"{rejoins / 7.0:0.#} a day");
     }
 
     void Login_Click(object s, RoutedEventArgs e)
@@ -493,6 +481,7 @@ public partial class MainWindow : Window
         EmptyView.Visibility = !simple && empty ? Visibility.Visible : Visibility.Collapsed;
         SimpleView.Visibility = SimpleActions.Visibility = simple ? Visibility.Visible : Visibility.Collapsed;
         TitleText.FontSize = simple ? 20 : 28;
+        GreetRun.Text = simple ? "Accounts" : "Dashboard"; // the dashboard has its own "Accounts" heading, so the page can't be called that too
     }
 
     void Multi_Changed(object s, RoutedEventArgs e)

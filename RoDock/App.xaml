@@ -93,10 +93,10 @@
             </Style.Triggers>
         </Style>
 
-        <!-- Buttons: raised surface with a hairline, 10 px corners. Primary is the one bright button on a screen. -->
+        <!-- Buttons: raised surface with a hairline, 8 px corners (radius scale: 8 controls, 12 tiles and rail items, 16 cards, 20 rails; a nested corner is its parent's minus the border). Primary is the one bright button on a screen. -->
         <ControlTemplate x:Key="PillTemplate" TargetType="Button">
             <Border x:Name="bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}"
-                    CornerRadius="10" Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True">
+                    CornerRadius="8" Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True">
                 <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
             </Border>
             <ControlTemplate.Triggers>
@@ -189,7 +189,7 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="RadioButton">
-                        <Border x:Name="bd" CornerRadius="10" Background="Transparent" BorderBrush="Transparent" BorderThickness="1">
+                        <Border x:Name="bd" CornerRadius="12" Background="Transparent" BorderBrush="Transparent" BorderThickness="1">
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Border>
                         <ControlTemplate.Triggers>
@@ -214,7 +214,7 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="ToggleButton">
-                        <Border x:Name="bd" CornerRadius="10" Background="Transparent" BorderBrush="Transparent" BorderThickness="1">
+                        <Border x:Name="bd" CornerRadius="12" Background="Transparent" BorderBrush="Transparent" BorderThickness="1">
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Border>
                         <ControlTemplate.Triggers>
@@ -259,7 +259,7 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Border x:Name="bd" CornerRadius="10" Background="Transparent">
+                        <Border x:Name="bd" CornerRadius="12" Background="Transparent">
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Border>
                         <ControlTemplate.Triggers>

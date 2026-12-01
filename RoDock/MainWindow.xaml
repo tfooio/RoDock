@@ -37,7 +37,7 @@
             <DockPanel>
                 <Button DockPanel.Dock="Bottom" Style="{StaticResource AddRail}" ToolTip="Add account" Click="ToggleAdd_Click" HorizontalAlignment="Center" />
                 <StackPanel HorizontalAlignment="Center">
-                    <Border Width="40" Height="40" CornerRadius="10" Background="{DynamicResource Text}" Margin="0,0,0,12">
+                    <Border Width="40" Height="40" CornerRadius="12" Background="{DynamicResource Text}" Margin="0,0,0,12">
                         <TextBlock Text="RoD" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource Ink}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                     </Border>
                     <RadioButton x:Name="CardsRadio" Style="{StaticResource RailRadio}" ToolTip="Dashboard" IsChecked="True" Checked="Mode_Changed">
@@ -196,14 +196,11 @@
             <ScrollViewer x:Name="DashView" Grid.Row="2" VerticalScrollBarVisibility="Auto">
                 <StackPanel Margin="0,0,8,0">
 
-                    <!-- Four numbers -->
-                    <ItemsControl x:Name="Stats" Margin="-8,0,-8,12">
-                        <ItemsControl.ItemsPanel>
-                            <ItemsPanelTemplate><UniformGrid Rows="1" /></ItemsPanelTemplate>
-                        </ItemsControl.ItemsPanel>
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate>
-                                <Border Height="88" Margin="8,0" Padding="16,8" CornerRadius="16" Background="{DynamicResource Card}" BorderBrush="{DynamicResource Line}" BorderThickness="1">
+                    <!-- Two numbers, in the same two columns as the hero and activity row below -->
+                    <Grid x:Name="Stats" Margin="0,0,0,12">
+                        <Grid.Resources>
+                            <DataTemplate x:Key="StatCard">
+                                <Border Height="88" Padding="16,8" CornerRadius="16" Background="{DynamicResource Card}" BorderBrush="{DynamicResource Line}" BorderThickness="1">
                                     <StackPanel>
                                         <TextBlock Text="{Binding Label}" FontSize="12" Foreground="{DynamicResource Muted}" />
                                         <TextBlock Text="{Binding Value}" FontSize="28" FontWeight="Medium" />
@@ -211,8 +208,14 @@
                                     </StackPanel>
                                 </Border>
                             </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
+                        </Grid.Resources>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="320" />
+                        </Grid.ColumnDefinitions>
+                        <ContentControl x:Name="StatUptime" Margin="0,0,16,0" ContentTemplate="{StaticResource StatCard}" Content="{Binding}" />
+                        <ContentControl x:Name="StatRejoins" Grid.Column="1" ContentTemplate="{StaticResource StatCard}" Content="{Binding}" />
+                    </Grid>
 
                     <!-- Selected account + activity -->
                     <Grid Height="196" Margin="0,0,0,12">
@@ -251,7 +254,17 @@
                                     </StackPanel>
                                     <TextBlock Text="{Binding Name}" FontSize="28" FontWeight="Medium" Margin="0,8,0,0" TextTrimming="CharacterEllipsis" />
                                     <TextBlock Text="{Binding GameName, TargetNullValue='No game set'}" FontSize="14" Foreground="{DynamicResource Muted}" TextTrimming="CharacterEllipsis" />
-                                    <TextBlock Text="{Binding Status}" FontSize="12" Foreground="{DynamicResource Idle}" TextTrimming="CharacterEllipsis" Margin="0,4,0,0" ToolTip="{Binding Status}" />
+                                    <!-- The chip above already says "In game" / "Stopped"; this line is only for the detail (Joining, Retrying in 24s...) -->
+                                    <TextBlock Text="{Binding Status}" FontSize="12" Foreground="{DynamicResource Idle}" TextTrimming="CharacterEllipsis" Margin="0,4,0,0" ToolTip="{Binding Status}">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding StatusKind}" Value="Good"><Setter Property="Visibility" Value="Collapsed" /></DataTrigger>
+                                                    <DataTrigger Binding="{Binding StatusKind}" Value="Idle"><Setter Property="Visibility" Value="Collapsed" /></DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
                                     <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
                                         <Button Style="{StaticResource RunButton}" Click="Toggle_Click" MinWidth="88" Margin="0,0,8,0" />
                                         <Button Click="Rejoin_Click">
@@ -342,12 +355,12 @@
                                         <Border CornerRadius="10">
                                             <Border.Background><ImageBrush ImageSource="{Binding GameThumb}" Stretch="UniformToFill" /></Border.Background>
                                         </Border>
-                                        <!-- Stopped tiles are dimmed -->
+                                        <!-- Tile art stays behind the hero: stopped tiles are dimmed fully, running ones about half -->
                                         <Border CornerRadius="10" Background="{DynamicResource DeepDim}">
                                             <Border.Style>
                                                 <Style TargetType="Border">
                                                     <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding Running}" Value="True"><Setter Property="Visibility" Value="Collapsed" /></DataTrigger>
+                                                        <DataTrigger Binding="{Binding Running}" Value="True"><Setter Property="Opacity" Value="0.5" /></DataTrigger>
                                                     </Style.Triggers>
                                                 </Style>
                                             </Border.Style>
@@ -438,7 +451,7 @@
                 <Grid.RowDefinitions><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
                 <Border Background="{DynamicResource Card}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="16" Padding="48,0">
                     <StackPanel VerticalAlignment="Center" HorizontalAlignment="Left">
-                        <TextBlock FontSize="52" FontWeight="Medium" LineHeight="56" LineStackingStrategy="BlockLineHeight">Your alts,<LineBreak />always in game.</TextBlock>
+                        <TextBlock FontSize="52" FontWeight="Medium" LineHeight="56" LineStackingStrategy="BlockLineHeight">Your alts,<LineBreak />always in game</TextBlock>
                         <TextBlock Text="Add an account, pick a game, press Start. RoDock relaunches Roblox the moment it drops and can be controlled from Discord."
                                    FontSize="18" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" MaxWidth="520" Margin="0,14,0,0" />
                         <StackPanel Orientation="Horizontal" Margin="0,26,0,0">
@@ -453,28 +466,26 @@
                         <TextBlock Text="Cookies stay on this PC, encrypted with Windows." Foreground="{DynamicResource Muted}" FontSize="13" Margin="0,18,0,0" />
                     </StackPanel>
                 </Border>
-                <UniformGrid Grid.Row="1" Rows="1" Margin="0,16,0,0" Height="150">
-                    <Border Background="{DynamicResource Card}" CornerRadius="16" Padding="24,20" Margin="0,0,16,0">
-                        <StackPanel>
-                            <Path Style="{StaticResource Icon}" Data="{StaticResource IconUser}" Stroke="{DynamicResource Accent}" Width="24" Height="24" HorizontalAlignment="Left" />
-                            <TextBlock Text="1. Add an account" Style="{StaticResource H}" Margin="0,10,0,4" />
-                            <TextBlock Text="Log in once. Each account gets its own tile and a spot in the dock." Foreground="{DynamicResource Muted}" TextWrapping="Wrap" />
-                        </StackPanel>
-                    </Border>
-                    <Border Background="{DynamicResource Card}" CornerRadius="16" Padding="24,20" Margin="0,0,16,0">
-                        <StackPanel>
-                            <Path Style="{StaticResource Icon}" Data="{StaticResource IconPin}" Stroke="{DynamicResource Accent}" Width="24" Height="24" HorizontalAlignment="Left" />
-                            <TextBlock Text="2. Pick a game" Style="{StaticResource H}" Margin="0,10,0,4" />
-                            <TextBlock Text="Set a Place ID, and a private server link if you want one." Foreground="{DynamicResource Muted}" TextWrapping="Wrap" />
-                        </StackPanel>
-                    </Border>
-                    <Border Background="{DynamicResource Card}" CornerRadius="16" Padding="24,20">
-                        <StackPanel>
-                            <Path Style="{StaticResource IconFill}" Data="{StaticResource IconPlay}" Fill="{DynamicResource Accent}" Width="22" Height="22" HorizontalAlignment="Left" />
-                            <TextBlock Text="3. Press Start" Style="{StaticResource H}" Margin="0,10,0,4" />
-                            <TextBlock Text="RoDock launches, waits until you are in game, and relaunches if you drop." Foreground="{DynamicResource Muted}" TextWrapping="Wrap" />
-                        </StackPanel>
-                    </Border>
+                <!-- Three plain steps: a hairline, a number, a title, one sentence. No icons. -->
+                <UniformGrid Grid.Row="1" Rows="1" Margin="0,16,0,0" Height="120">
+                    <StackPanel Margin="0,0,32,0">
+                        <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Height="16" />
+                        <TextBlock Text="1" FontFamily="Consolas" FontSize="12" Foreground="{DynamicResource Idle}" />
+                        <TextBlock Text="Add an account" Style="{StaticResource H}" Margin="0,4,0,4" />
+                        <TextBlock Text="Log in once. Each account gets its own tile." Foreground="{DynamicResource Muted}" TextWrapping="Wrap" />
+                    </StackPanel>
+                    <StackPanel Margin="0,0,32,0">
+                        <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Height="16" />
+                        <TextBlock Text="2" FontFamily="Consolas" FontSize="12" Foreground="{DynamicResource Idle}" />
+                        <TextBlock Text="Pick a game" Style="{StaticResource H}" Margin="0,4,0,4" />
+                        <TextBlock Text="Set a Place ID, and a private server link if you want one." Foreground="{DynamicResource Muted}" TextWrapping="Wrap" />
+                    </StackPanel>
+                    <StackPanel>
+                        <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Height="16" />
+                        <TextBlock Text="3" FontFamily="Consolas" FontSize="12" Foreground="{DynamicResource Idle}" />
+                        <TextBlock Text="Press Start" Style="{StaticResource H}" Margin="0,4,0,4" />
+                        <TextBlock Text="RoDock launches, waits until you are in game, and relaunches if you drop." Foreground="{DynamicResource Muted}" TextWrapping="Wrap" />
+                    </StackPanel>
                 </UniformGrid>
             </Grid>
 
