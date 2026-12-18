@@ -1,10 +1,21 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
 namespace RoDock;
+
+/// Result of parsing a user-pasted Place ID, game URL, or private server link.
+public record ParsedGameInput(long? PlaceId, string? PrivateServerLink);
+
+/// A game entry returned by Roblox's public search or explore APIs.
+public record GameEntry(long PlaceId, long UniverseId, string Name, int Playing, int LikePercent, string? Thumb)
+{
+    public string PlayingText => Playing >= 1_000_000 ? $"{Playing / 1_000_000.0:0.#}M" : Playing >= 1_000 ? $"{Playing / 1_000.0:0.#}K" : Playing.ToString();
+    public string Meta => LikePercent > 0 ? $"{PlayingText} playing · {LikePercent}% liked" : $"{PlayingText} playing";
+}
 
 /// The cookie was rejected by Roblox: stop retrying, the user must re-add the account.
 public class AuthException() : Exception("Cookie expired. Re-add the account.");
@@ -99,6 +110,27 @@ public static class Roblox
         return ticket.First();
     }
 
+    /// Extracts a Place ID and/or private server link from a raw ID, Roblox game URL, or share link.
+    public static ParsedGameInput ParseGameInput(string? raw)
+    {
+        var s = raw?.Trim();
+        if (string.IsNullOrEmpty(s)) return new(null, null);
+
+        if (ShareCode(s) is not null) return new(null, s);
+
+        if (Regex.Match(s, @"/games/(\d+)") is { Success: true } gm && long.TryParse(gm.Groups[1].Value, out var gid) && gid > 0)
+            return new(gid, LinkCode(s) is not null ? s : null);
+
+        if (Regex.Match(s, @"(?:placeId|placeid)=(\d+)") is { Success: true } pm && long.TryParse(pm.Groups[1].Value, out var pid) && pid > 0)
+            return new(pid, LinkCode(s) is not null ? s : null);
+
+        var digits = Regex.Replace(s, @"[\s,_]+", "");
+        if (long.TryParse(digits, out var direct) && direct > 0)
+            return new(direct, null);
+
+        return new(null, null);
+    }
+
     static string? LinkCode(string? link) => link is null ? null : Regex.Match(link, @"privateServerLinkCode=([^&\s]+)") is { Success: true } m ? m.Groups[1].Value : null;
 
     /// The code of a new-style private server link (roblox.com/share?code=...&type=Server), or null if it isn't one.
@@ -150,7 +182,21 @@ public static class Roblox
         return key is not null;
     }
 
-    static HashSet<int> RobloxPids() => Process.GetProcessesByName("RobloxPlayerBeta").Select(p => p.Id).ToHashSet();
+    static HashSet<int> RobloxPids()
+    {
+        var ids = new HashSet<int>();
+        foreach (var p in Process.GetProcessesByName("RobloxPlayerBeta"))
+            using (p) ids.Add(p.Id);
+        return ids;
+    }
+
+    static bool IsInstalling()
+    {
+        var procs = Process.GetProcessesByName("RobloxPlayerInstaller");
+        var any = procs.Length > 0;
+        foreach (var p in procs) p.Dispose();
+        return any;
+    }
 
     static readonly string VersionsDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Roblox", "Versions");
 
@@ -195,7 +241,7 @@ public static class Roblox
 
     /// Starts Roblox for the account and returns the client's process ids (and its log, when it was an existing client that took the join).
     // shortcut: new clients are found by diffing process ids, so a Roblox started by another app in the same few seconds could be mistaken for ours.
-    public static async Task<(int[] Pids, ClientLog? Log)> Launch(string cookie, long placeId, string? privateLink, long userId)
+    public static async Task<(int[] Pids, ClientLog? Log)> Launch(string cookie, long placeId, string? privateLink, long userId, CancellationToken ct = default)
     {
         if (!IsProtocolRegistered("roblox-player")) throw new RobloxNotInstalledException();
 
@@ -207,7 +253,9 @@ public static class Roblox
             access = await GetAccessCode(cookie, placeId, code);
         }
 
+        ct.ThrowIfCancellationRequested();
         var ticket = await GetAuthTicket(cookie);
+        ct.ThrowIfCancellationRequested();
         var tracker = $"{Random.Shared.Next(100000, 175000)}{Random.Shared.Next(100000, 900000)}";
         var uri = BuildLaunchUri(ticket, placeId, access, code, tracker, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
         // Windows hands this string to Roblox's registered handler; whitespace could smuggle extra command-line arguments.
@@ -226,12 +274,23 @@ public static class Roblox
         // starts the real client 10-60 s later. So only a client that has been alive StubLifetime counts, and we keep waiting (up to
         // 2 min) while the installer runs. Returning the stub made the caller think it crashed and launch a second copy.
         var stubSeen = false;
-        for (var i = 0; i < 120; i++)
+        try
         {
-            await Task.Delay(1000);
-            if (Settled(before) is { Length: > 0 } alive) return (alive, null);
-            stubSeen |= RobloxPids().Except(before).Any();
-            if (NoNewClient(i, stubSeen, Process.GetProcessesByName("RobloxPlayerInstaller").Length > 0)) break;
+            for (var i = 0; i < 120; i++)
+            {
+                await Task.Delay(1000, ct);
+                if (Settled(before) is { Length: > 0 } alive) return (alive, null);
+                stubSeen |= RobloxPids().Except(before).Any();
+                if (NoNewClient(i, stubSeen, IsInstalling())) break;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Clean up any client we just spawned so Stop/Rejoin never leaves an orphan behind.
+            foreach (var pid in RobloxPids().Except(before))
+                try { using var p = Process.GetProcessById(pid); if (p.ProcessName == "RobloxPlayerBeta") p.Kill(true); }
+                catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { }
+            throw;
         }
         // Roblox keeps an idle "tray" copy of itself after a client closes. The launch link hands the join to that copy (the stub it
         // starts exits at once), so no new client appears even though the account is joining. Failing here made RoDock launch again,
@@ -272,6 +331,111 @@ public static class Roblox
         catch { return null; }
     }
 
+    /// Batch-fetches 16:9 game thumbnails for a list of universe IDs.
+    static async Task<Dictionary<long, string>> GameThumbs(IEnumerable<long> universeIds)
+    {
+        var ids = universeIds.Where(id => id > 0).Distinct().Take(30).ToList();
+        var map = new Dictionary<long, string>();
+        if (ids.Count == 0) return map;
+        try
+        {
+            using var doc = JsonDocument.Parse(await Http.GetStringAsync(
+                $"https://thumbnails.roblox.com/v1/games/multiget/thumbnails?universeIds={string.Join(",", ids)}&countPerUniverse=1&defaults=true&size=480x270&format=Png&isCircular=false"));
+            foreach (var item in doc.RootElement.GetProperty("data").EnumerateArray())
+            {
+                var uid = item.GetProperty("universeId").GetInt64();
+                var thumbs = item.GetProperty("thumbnails");
+                if (thumbs.GetArrayLength() > 0 && thumbs[0].TryGetProperty("imageUrl", out var u) && u.GetString() is { Length: > 0 } url)
+                    map[uid] = url;
+            }
+        }
+        catch { }
+        return map;
+    }
+
+    static int LikePct(JsonElement el)
+    {
+        long up = el.TryGetProperty("totalUpVotes", out var u) ? u.GetInt64() : 0;
+        long down = el.TryGetProperty("totalDownVotes", out var d) ? d.GetInt64() : 0;
+        return up + down > 0 ? (int)Math.Round(100.0 * up / (up + down)) : 0;
+    }
+
+    static readonly ConcurrentDictionary<string, List<GameEntry>> ExploreCache = new();
+    static readonly string BrowserSession = Guid.NewGuid().ToString();
+
+    /// Public Roblox game search (no auth needed). Also supports pasting a Place ID or game URL directly.
+    public static async Task<List<GameEntry>> SearchGames(string query)
+    {
+        var parsed = ParseGameInput(query);
+        if (parsed.PlaceId is { } pid)
+        {
+            if (await GameInfo(pid) is { } info)
+                return [new GameEntry(pid, 0, info.Name, 0, 0, info.Thumb)];
+        }
+
+        var raw = new List<(long PlaceId, long UniverseId, string Name, int Playing, int Like)>();
+        using var doc = JsonDocument.Parse(await Http.GetStringAsync(
+            $"https://apis.roblox.com/search-api/omni-search?searchQuery={Uri.EscapeDataString(query.Trim())}&pageType=all&sessionId={BrowserSession}"));
+        if (doc.RootElement.TryGetProperty("searchResults", out var groups))
+        {
+            foreach (var g in groups.EnumerateArray())
+            {
+                if (!g.TryGetProperty("contents", out var contents)) continue;
+                foreach (var c in contents.EnumerateArray())
+                {
+                    if (!c.TryGetProperty("rootPlaceId", out var rp) || !c.TryGetProperty("universeId", out var uv)) continue;
+                    var placeId = rp.GetInt64();
+                    var uniId = uv.GetInt64();
+                    var name = c.TryGetProperty("name", out var n) ? n.GetString() ?? "" : "";
+                    var playing = c.TryGetProperty("playerCount", out var p) ? p.GetInt32() : 0;
+                    if (placeId > 0 && name.Length > 0 && raw.All(x => x.PlaceId != placeId))
+                        raw.Add((placeId, uniId, name, playing, LikePct(c)));
+                    if (raw.Count >= 24) break;
+                }
+                if (raw.Count >= 24) break;
+            }
+        }
+        var thumbs = await GameThumbs(raw.Select(x => x.UniverseId));
+        return raw.Select(x => new GameEntry(x.PlaceId, x.UniverseId, x.Name, x.Playing, x.Like, thumbs.GetValueOrDefault(x.UniverseId))).ToList();
+    }
+
+    /// Public Roblox explore sorts (e.g. "top-playing-now", "top-trending", "up-and-coming"), cached in memory.
+    public static async Task<List<GameEntry>> ExploreGames(string sortId)
+    {
+        if (ExploreCache.TryGetValue(sortId, out var cached)) return cached;
+
+        using var doc = JsonDocument.Parse(await Http.GetStringAsync($"https://apis.roblox.com/explore-api/v1/get-sorts?sessionId={BrowserSession}"));
+        var rawBySort = new Dictionary<string, List<(long PlaceId, long UniverseId, string Name, int Playing, int Like)>>();
+        if (doc.RootElement.TryGetProperty("sorts", out var sorts))
+        {
+            foreach (var s in sorts.EnumerateArray())
+            {
+                if (!s.TryGetProperty("sortId", out var sidProp) || !s.TryGetProperty("games", out var games)) continue;
+                var sid = sidProp.GetString() ?? "";
+                if (sid is not ("top-playing-now" or "top-trending" or "up-and-coming")) continue;
+                var list = new List<(long, long, string, int, int)>();
+                foreach (var g in games.EnumerateArray())
+                {
+                    if (!g.TryGetProperty("rootPlaceId", out var rp) || !g.TryGetProperty("universeId", out var uv)) continue;
+                    var placeId = rp.GetInt64();
+                    var uniId = uv.GetInt64();
+                    var name = g.TryGetProperty("name", out var n) ? n.GetString() ?? "" : "";
+                    var playing = g.TryGetProperty("playerCount", out var p) ? p.GetInt32() : 0;
+                    if (placeId > 0 && name.Length > 0 && list.All(x => x.Item1 != placeId))
+                        list.Add((placeId, uniId, name, playing, LikePct(g)));
+                    if (list.Count >= 24) break;
+                }
+                rawBySort[sid] = list;
+            }
+        }
+
+        if (!rawBySort.TryGetValue(sortId, out var wanted)) return [];
+        var thumbs = await GameThumbs(wanted.Select(x => x.UniverseId));
+        var entries = wanted.Select(x => new GameEntry(x.PlaceId, x.UniverseId, x.Name, x.Playing, x.Like, thumbs.GetValueOrDefault(x.UniverseId))).ToList();
+        ExploreCache[sortId] = entries;
+        return entries;
+    }
+
     public static async Task<(string Name, string? Icon, string? Thumb)?> GameInfo(long placeId)
     {
         if (Games.TryGetValue(placeId, out var cached)) return cached;
@@ -285,6 +449,25 @@ public static class Roblox
             return Games[placeId] = (name, icon, await GameThumb(universe));
         }
         catch { return null; }
+    }
+
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(nint hWnd);
+    [DllImport("user32.dll")] static extern bool ShowWindow(nint hWnd, int nCmdShow);
+    [DllImport("user32.dll")] static extern bool IsIconic(nint hWnd);
+
+    /// Brings the first live Roblox client window for this account to the front. Returns false if none has a window.
+    public static bool FocusClient(int[] pids)
+    {
+        foreach (var pid in pids)
+            try
+            {
+                using var p = Process.GetProcessById(pid);
+                if (p.HasExited || p.ProcessName != "RobloxPlayerBeta" || p.MainWindowHandle == 0) continue;
+                if (IsIconic(p.MainWindowHandle)) ShowWindow(p.MainWindowHandle, 9); // SW_RESTORE
+                return SetForegroundWindow(p.MainWindowHandle);
+            }
+            catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { }
+        return false;
     }
 
     /// Roblox clients try to acquire "ROBLOX_singletonMutex"; whoever gets it makes the client that already has it close its window.

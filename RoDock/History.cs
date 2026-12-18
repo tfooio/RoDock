@@ -14,6 +14,7 @@ public class History
 
     readonly string _path;
     readonly Dictionary<long, Bucket> _hours = [];
+    bool _dirty;
 
     public History(string path)
     {
@@ -30,6 +31,7 @@ public class History
         if (!_hours.TryGetValue(h, out var b)) _hours[h] = b = new();
         if (minutes > 0) b.Minutes[userId] = b.Minutes.GetValueOrDefault(userId) + minutes;
         b.Rejoins += rejoins;
+        if (minutes > 0 || rejoins > 0) _dirty = true;
     }
 
     public void InGameMinute(long userId) => Add(DateTime.UtcNow, userId, 1, 0);
@@ -37,9 +39,10 @@ public class History
 
     public void Save()
     {
+        if (!_dirty && File.Exists(_path)) return;
         var cutoff = HourOf(DateTime.UtcNow) - 8 * 24;
         foreach (var k in _hours.Keys.Where(k => k < cutoff).ToList()) _hours.Remove(k);
-        try { Directory.CreateDirectory(Path.GetDirectoryName(_path)!); File.WriteAllText(_path, JsonSerializer.Serialize(_hours)); }
+        try { Directory.CreateDirectory(Path.GetDirectoryName(_path)!); File.WriteAllText(_path, JsonSerializer.Serialize(_hours)); _dirty = false; }
         catch { }
     }
 

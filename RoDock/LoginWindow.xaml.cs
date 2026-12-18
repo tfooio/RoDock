@@ -51,14 +51,19 @@ public partial class LoginWindow : Window
 
     async Task CheckCookie()
     {
-        var cookies = await Web.CoreWebView2.CookieManager.GetCookiesAsync("https://www.roblox.com");
-        if (cookies.FirstOrDefault(c => c.Name == ".ROBLOSECURITY") is { } c)
+        try
         {
-            _poll.Stop();
-            Cookie = c.Value;
-            Web.CoreWebView2.CookieManager.DeleteAllCookies(); // don't leave the login in the temp profile (local only; the Roblox session stays valid)
-            DialogResult = true;
+            if (Web.CoreWebView2 is null) return;
+            var cookies = await Web.CoreWebView2.CookieManager.GetCookiesAsync("https://www.roblox.com");
+            if (cookies.FirstOrDefault(c => c.Name == ".ROBLOSECURITY") is { } c)
+            {
+                _poll.Stop();
+                Cookie = c.Value;
+                Web.CoreWebView2.CookieManager.DeleteAllCookies(); // don't leave the login in the temp profile (local only; the Roblox session stays valid)
+                DialogResult = true;
+            }
         }
+        catch (Exception) { } // window may have closed while GetCookiesAsync was in flight
     }
 
     /// For the automated check: page title and URL once loaded, or null.

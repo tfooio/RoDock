@@ -43,6 +43,9 @@ public partial class MainWindow : Window
     List<Theme> _themes = Themes.Merge(null);
     Theme _theme = Themes.Presets[0];
     string _slot = "Bg";
+    double[] _hourly = [];
+    bool _gamesLoaded;
+    int _gameReqId;
 
     public ObservableCollection<Account> Accounts => _accounts;
 
@@ -54,11 +57,12 @@ public partial class MainWindow : Window
         _settingsPath = settingsPath;
         _discordPath = Path.Combine(Path.GetDirectoryName(settingsPath)!, "discord.dat");
         _bot = new DiscordBot(new Commands(_accounts, _supervisor));
+        _bot.StateChanged += connected => Dispatcher.InvokeAsync(() => UpdateDiscordUi(connected));
         _history = new History(Path.Combine(Path.GetDirectoryName(settingsPath)!, "history.json"));
         InitializeComponent();
 
         // Entrances: whatever becomes visible eases in. Sheets rise further than views, and the dimmed screen behind them fades. Popovers grow from 0.95 at their trigger instead of rising.
-        foreach (UIElement p in new UIElement[] { DashView, EmptyView, SimpleView, UpdateToast })
+        foreach (UIElement p in new UIElement[] { DashView, EmptyView, SimpleView, GamesView, UpdateToast })
             p.IsVisibleChanged += (s, e) => { if (e.NewValue is true) RoDock.Animations.Enter((UIElement)s); };
         foreach (var p in Sheet)
             p.IsVisibleChanged += (s, e) =>
@@ -73,7 +77,7 @@ public partial class MainWindow : Window
         {
             // Move the unreadable file aside so the next save can't destroy it.
             Message.Text = $"Could not read saved accounts (kept as .bak): {ex.Message}";
-            File.Move(Path.Combine(Dir, "accounts.dat"), Path.Combine(Dir, "accounts.dat.bak"), true);
+            if (File.Exists(_store.FilePath)) File.Move(_store.FilePath, _store.FilePath + ".bak", true);
         }
         Cards.ItemsSource = SimpleView.ItemsSource = DockList.ItemsSource = _accounts;
         Feed.ItemsSource = _feed;
@@ -106,7 +110,14 @@ public partial class MainWindow : Window
             RefreshCharts();
         };
         _minute.Start();
-        Closed += (_, _) => _history.Save();
+        Closed += (_, _) =>
+        {
+            _minute.Stop();
+            _updateTimer.Stop();
+            _history.Save();
+            _ = _bot.Disconnect();
+            Roblox.SetMultiInstance(false);
+        };
 
         if (s.Resume is { Length: > 0 })
         {
@@ -134,6 +145,9 @@ public partial class MainWindow : Window
 
     void CloseSheets()
     {
+        // Commit any in-progress text edit (e.g. Place ID / private server link) before closing via Esc or Done.
+        if (Keyboard.FocusedElement is System.Windows.Controls.TextBox tb)
+            tb.GetBindingExpression(System.Windows.Controls.TextBox.TextProperty)?.UpdateSource();
         AddPanel.Visibility = DiscordPanel.Visibility = RobloxSettingsPanel.Visibility = Visibility.Collapsed;
         ThemeToggle.IsChecked = HeroGear.IsChecked = false; // these two panels follow their buttons
     }
@@ -256,6 +270,7 @@ public partial class MainWindow : Window
         _selected = a;
         Hero.DataContext = a;
         HeroGear.IsChecked = false;
+        GameTargetText.Text = a is not null ? $"Assigning to {a.Name}" : "Add an account to assign games";
     }
 
     void Select_Click(object s, MouseButtonEventArgs e) => Select(Of(s));
@@ -263,11 +278,10 @@ public partial class MainWindow : Window
     void RefreshSubtitle()
     {
         var inGame = _accounts.Count(a => a.StatusKind == Kind.Good);
-        GreetRun.Text = ListRadio.IsChecked == true ? "Accounts" : "Dashboard";
+        GreetRun.Text = GamesRadio.IsChecked == true ? "Games" : ListRadio.IsChecked == true ? "Accounts" : "Dashboard";
         CountRun.Text = _accounts.Count == 0 ? "" : $"{inGame} of {_accounts.Count} in game";
         DockCount.Text = $"{_accounts.Count} account{(_accounts.Count == 1 ? "" : "s")}";
         LineNote.Text = $"Now {inGame} of {_accounts.Count}";
-        RefreshCharts(); // the four numbers follow the live status
     }
 
     // ---- themes ----
@@ -291,19 +305,19 @@ public partial class MainWindow : Window
         ThemeDelete.IsEnabled = preset is null;
     }
 
-    void ApplyTheme(Theme t, bool slots = true)
+    void ApplyTheme(Theme t, bool slots = true, bool charts = true)
     {
         _theme = t;
         Themes.Apply(t);
         RefreshThemeUi(slots);
-        RefreshCharts(); // the bars hold brushes of their own
+        if (charts) RefreshCharts(); // the bars hold brushes of their own
     }
 
-    /// An edit of the current theme (live, while the picker is being dragged). The swatches are refreshed when the picker closes.
+    /// An edit of the current theme (live, while the picker is being dragged). Swatches and charts refresh when the picker closes.
     void UpdateTheme(Theme t)
     {
         _themes[_themes.FindIndex(x => x.Name == t.Name)] = t;
-        ApplyTheme(t, slots: false);
+        ApplyTheme(t, slots: false, charts: false);
     }
 
     static Theme Named(object sender, List<Theme> all) => all.First(t => t.Name == ((ThemeChip)((FrameworkElement)sender).DataContext).Name);
@@ -318,7 +332,7 @@ public partial class MainWindow : Window
         PickerPop.IsOpen = true;
     }
 
-    void PickerPop_Closed(object? s, EventArgs e) { RefreshThemeUi(); SaveSettings(); }
+    void PickerPop_Closed(object? s, EventArgs e) { RefreshThemeUi(); RefreshCharts(); SaveSettings(); }
 
     void ThemeNew_Click(object s, RoutedEventArgs e)
     {
@@ -350,13 +364,29 @@ public partial class MainWindow : Window
 
     void Chart_SizeChanged(object s, SizeChangedEventArgs e) => RefreshCharts();
 
-    void RefreshCharts()
+    void Chart_MouseMove(object s, MouseEventArgs e)
+    {
+        if (_hourly.Length == 0 || LineCanvas.ActualWidth <= 0) return;
+        var idx = Math.Clamp((int)Math.Round(e.GetPosition(LineCanvas).X / LineCanvas.ActualWidth * (_hourly.Length - 1)), 0, _hourly.Length - 1);
+        var ago = _hourly.Length - 1 - idx;
+        var when = ago == 0 ? "This hour" : $"{ago}h ago";
+        LineNote.Text = $"{when} · {_hourly[idx]:0.#} avg";
+    }
+
+    void Chart_MouseLeave(object s, MouseEventArgs e)
     {
         var inGame = _accounts.Count(a => a.StatusKind == Kind.Good);
+        LineNote.Text = $"Now {inGame} of {_accounts.Count}";
+    }
+
+    void RefreshCharts()
+    {
         var max = Math.Max(1, _accounts.Count);
+        YMax.Text = max.ToString();
+        YMid.Text = max > 1 ? $"{max / 2.0:0.#}" : "";
 
         // Main chart: accounts in game, hourly average over the last 24 h. A count jumps, so it is drawn as steps.
-        var hourly = _history.Hourly(24);
+        var hourly = _hourly = _history.Hourly(24);
         double w = LineCanvas.ActualWidth, h = LineCanvas.ActualHeight;
         if (w > 0 && h > 0)
         {
@@ -424,7 +454,16 @@ public partial class MainWindow : Window
     static Account Of(object sender) => (Account)((FrameworkElement)sender).DataContext;
 
     void Toggle_Click(object s, RoutedEventArgs e) { var a = Of(s); if (a.Running) _supervisor.Stop(a); else _supervisor.Start(a); }
-    async void Rejoin_Click(object s, RoutedEventArgs e) { var a = Of(s); await _supervisor.Stop(a); _supervisor.Start(a); }
+    async void Rejoin_Click(object s, RoutedEventArgs e)
+    {
+        try { var a = Of(s); await _supervisor.Stop(a); _supervisor.Start(a); }
+        catch (Exception ex) { Message.Text = $"Rejoin failed: {ex.Message}"; }
+    }
+    void Focus_Click(object s, RoutedEventArgs e)
+    {
+        var a = Of(s);
+        if (!Roblox.FocusClient(a.Pids)) Message.Text = $"No Roblox window found for {a.Name}.";
+    }
     void Remove_Click(object s, RoutedEventArgs e) => Remove(Of(s));
 
     void StartAll_Click(object s, RoutedEventArgs e) { foreach (var a in _accounts) _supervisor.Start(a); }
@@ -480,6 +519,26 @@ public partial class MainWindow : Window
         await ConnectDiscord(new DiscordConfig(token, user, channel));
     }
 
+    void UpdateDiscordUi(bool connected)
+    {
+        DiscordDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, connected ? "Good" : "Idle");
+        DisconnectDiscordBtn.Visibility = connected || _discord is not null ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    async void DisconnectDiscord_Click(object s, RoutedEventArgs e)
+    {
+        try
+        {
+            await _bot.Disconnect();
+            _discord = null;
+            if (File.Exists(_discordPath)) File.Delete(_discordPath);
+            UpdateDiscordUi(false);
+            DiscordPanel.Visibility = Visibility.Collapsed;
+            Message.Text = "Discord bot disconnected.";
+        }
+        catch (Exception ex) { Message.Text = $"Could not disconnect Discord: {ex.Message}"; }
+    }
+
     async Task ConnectDiscord(DiscordConfig cfg)
     {
         try
@@ -487,12 +546,96 @@ public partial class MainWindow : Window
             await _bot.Connect(cfg);
             Vault.Write(_discordPath, cfg);
             _discord = cfg;
-            DiscordDot.Fill = (Brush)FindResource("Good");
+            UpdateDiscordUi(true);
             TokenBox.Clear();
             DiscordPanel.Visibility = Visibility.Collapsed;
             Message.Text = "Discord bot started.";
         }
         catch (Exception ex) { Message.Text = $"Discord failed (wrong token?): {ex.Message}"; }
+    }
+
+    // ---- game browser ----
+
+    void BrowseGames_Click(object s, RoutedEventArgs e)
+    {
+        CloseSheets();
+        GamesRadio.IsChecked = true;
+    }
+
+    void SetSortStyle(string? activeSort)
+    {
+        var active = (Style)FindResource("AccentButton");
+        var normal = (Style)FindResource(typeof(System.Windows.Controls.Button));
+        foreach (var btn in new[] { SortPlayingBtn, SortTrendingBtn, SortUpcomingBtn })
+            btn.Style = (string)btn.Tag == activeSort ? active : normal;
+    }
+
+    void Sort_Click(object s, RoutedEventArgs e)
+    {
+        var sortId = (string)((FrameworkElement)s).Tag;
+        GameSearchBox.Clear();
+        _ = LoadGamesAsync(sortId, null);
+    }
+
+    void GameSearch_Click(object s, RoutedEventArgs e)
+    {
+        var q = GameSearchBox.Text.Trim();
+        if (q.Length == 0) _ = LoadGamesAsync("top-playing-now", null);
+        else _ = LoadGamesAsync(null, q);
+    }
+
+    void GameSearch_KeyDown(object s, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter) return;
+        GameSearch_Click(s, e);
+        e.Handled = true;
+    }
+
+    async Task LoadGamesAsync(string? sortId, string? query)
+    {
+        var req = ++_gameReqId;
+        _gamesLoaded = true;
+        SetSortStyle(sortId);
+        GameStatus.Text = query is null ? "Loading popular games..." : $"Searching \"{query}\"...";
+        GameStatus.Visibility = Visibility.Visible;
+        GameResults.ItemsSource = null;
+        try
+        {
+            var list = query is null ? await Roblox.ExploreGames(sortId ?? "top-playing-now") : await Roblox.SearchGames(query);
+            Dispatcher.Invoke(() =>
+            {
+                if (req != _gameReqId) return;
+                GameResults.ItemsSource = list;
+                GameStatus.Visibility = list.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+                if (list.Count == 0) GameStatus.Text = "No games found.";
+            });
+        }
+        catch (Exception ex)
+        {
+            Dispatcher.Invoke(() =>
+            {
+                if (req != _gameReqId) return;
+                GameStatus.Text = $"Could not load games: {ex.Message}";
+                GameStatus.Visibility = Visibility.Visible;
+            });
+        }
+    }
+
+    void PickGame_Click(object s, RoutedEventArgs e)
+    {
+        var game = (GameEntry)((FrameworkElement)s).DataContext;
+        var target = _selected ?? _accounts.FirstOrDefault();
+        if (target is null) { Message.Text = "Add an account first, then pick a game."; return; }
+        target.PlaceId = game.PlaceId;
+        Message.Text = $"Set {game.Name} ({game.PlaceId}) for {target.Name}.";
+    }
+
+    void PickGameAll_Click(object s, RoutedEventArgs e)
+    {
+        var game = (GameEntry)((FrameworkElement)s).DataContext;
+        if (_accounts.Count == 0) { Message.Text = "Add an account first, then pick a game."; return; }
+        foreach (var a in _accounts) a.PlaceId = game.PlaceId;
+        Message.Text = $"Set {game.Name} ({game.PlaceId}) for all {_accounts.Count} account(s).";
     }
 
     // ---- settings ----
@@ -506,16 +649,19 @@ public partial class MainWindow : Window
 
     void Mode_Changed(object s, RoutedEventArgs e) { if (_ready) { RefreshView(); SaveSettings(); } }
 
-    /// Dashboard, first-run screen (no accounts) or the plain list.
+    /// Dashboard, first-run screen (no accounts), simple list, or the built-in game browser.
     void RefreshView()
     {
+        var games = GamesRadio.IsChecked == true;
         var simple = ListRadio.IsChecked == true;
         var empty = _accounts.Count == 0;
-        DashView.Visibility = !simple && !empty ? Visibility.Visible : Visibility.Collapsed;
-        EmptyView.Visibility = !simple && empty ? Visibility.Visible : Visibility.Collapsed;
-        SimpleView.Visibility = SimpleActions.Visibility = simple ? Visibility.Visible : Visibility.Collapsed;
+        GamesView.Visibility = games ? Visibility.Visible : Visibility.Collapsed;
+        DashView.Visibility = !games && !simple && !empty ? Visibility.Visible : Visibility.Collapsed;
+        EmptyView.Visibility = !games && !simple && empty ? Visibility.Visible : Visibility.Collapsed;
+        SimpleView.Visibility = SimpleActions.Visibility = !games && simple ? Visibility.Visible : Visibility.Collapsed;
         Bulk.Visibility = empty ? Visibility.Collapsed : Visibility.Visible; // nothing to start or stop yet
-        GreetRun.Text = simple ? "Accounts" : "Dashboard"; // the dashboard has its own "Accounts" heading, so the page can't be called that too
+        GreetRun.Text = games ? "Games" : simple ? "Accounts" : "Dashboard";
+        if (games && !_gamesLoaded) _ = LoadGamesAsync("top-playing-now", null);
     }
 
     void Multi_Changed(object s, RoutedEventArgs e)

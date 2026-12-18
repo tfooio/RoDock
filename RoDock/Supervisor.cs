@@ -29,6 +29,7 @@ public class Supervisor
     {
         if (!_running.Remove(a, out var cts)) return Task.CompletedTask;
         cts.Cancel();
+        cts.Dispose();
         a.Running = false;
         a.Report("Stopped", Kind.Idle);
         return CloseClients(a);
@@ -36,7 +37,7 @@ public class Supervisor
 
     void Finish(Account a, string text, Kind kind)
     {
-        _running.Remove(a);
+        if (_running.Remove(a, out var cts)) cts.Dispose();
         a.Running = false;
         a.Report(text, kind);
     }
@@ -84,28 +85,29 @@ public class Supervisor
     /// Returns null once in game, or why it failed. An error in the client's own log fails it within seconds (not after the 90 s timeout).
     async Task<Failure?> JoinGame(Account a, CancellationToken ct)
     {
+        // Only serialize the process launch + PID diffing; once PIDs are settled, other accounts can launch while this one finishes joining.
         await _launchGate.WaitAsync(ct);
         try
         {
             a.Report("Closing old client...", Kind.Working);
             await CloseClients(a);
             a.Report("Launching...", Kind.Working);
-            var (pids, log) = await Roblox.Launch(a.Cookie, a.PlaceId ?? 0, a.PrivateServerLink, a.UserId);
+            var (pids, log) = await Roblox.Launch(a.Cookie, a.PlaceId ?? 0, a.PrivateServerLink, a.UserId, ct);
             a.Pids = pids;
             a.Trace($"client pids {string.Join(",", a.Pids.Select(p => $"{p} {Build(p)}"))}{(log is not null ? " (took the join)" : "")}");
             a.Log = log ?? a.Pids.Select(ClientLog.For).FirstOrDefault(l => l is not null);
-
-            a.Report("Joining...", Kind.Working);
-            for (var i = 0; i < 18; i++) // ~90 s
-            {
-                await Task.Delay(5000, ct);
-                if (a.Pids.Length > 0 && a.Pids.All(IsDead)) return new Failure("Client closed while joining", Act.Retry); // no pids = joining in an existing client
-                if (FirstFailure(a.Log?.Poll() ?? []) is { } failure) return failure;
-                if (await TryInGame(a) == true) { a.Report("In game", Kind.Good); return null; }
-            }
-            return new Failure("Did not get into the game in time", Act.Retry);
         }
         finally { _launchGate.Release(); }
+
+        a.Report("Joining...", Kind.Working);
+        for (var i = 0; i < 18; i++) // ~90 s
+        {
+            await Task.Delay(5000, ct);
+            if (a.Pids.Length > 0 && a.Pids.All(IsDead)) return new Failure("Client closed while joining", Act.Retry); // no pids = joining in an existing client
+            if (FirstFailure(a.Log?.Poll() ?? []) is { } failure) return failure;
+            if (await TryInGame(a) == true) { a.Report("In game", Kind.Good); return null; }
+        }
+        return new Failure("Did not get into the game in time", Act.Retry);
     }
 
     /// Returns why the account dropped. Process exit is noticed within 5 s; an error in the client's log within about 30 s

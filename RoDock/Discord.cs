@@ -19,12 +19,15 @@ public class DiscordBot(Commands commands)
     readonly HashSet<Account> _hadProblem = [];
 
     public bool Connected => _client?.ConnectionState == ConnectionState.Connected;
+    public event Action<bool>? StateChanged;
 
     public async Task Connect(DiscordConfig config)
     {
         await Disconnect();
         _config = config;
         _client = new DiscordSocketClient(new DiscordSocketConfig { GatewayIntents = GatewayIntents.Guilds });
+        _client.Connected += () => { StateChanged?.Invoke(true); return Task.CompletedTask; };
+        _client.Disconnected += _ => { StateChanged?.Invoke(false); return Task.CompletedTask; };
         _client.GuildAvailable += g => g.BulkOverwriteApplicationCommandAsync(Definitions()); // guild commands show up instantly
         _client.SlashCommandExecuted += OnCommand;
         await _client.LoginAsync(TokenType.Bot, config.Token);
@@ -37,6 +40,7 @@ public class DiscordBot(Commands commands)
         await _client.StopAsync();
         await _client.DisposeAsync();
         _client = null;
+        StateChanged?.Invoke(false);
     }
 
     static ApplicationCommandProperties[] Definitions()

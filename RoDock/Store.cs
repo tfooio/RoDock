@@ -18,6 +18,7 @@ public static class Vault
 
 public class Store(string path)
 {
+    public string FilePath => path;
     public List<Account> Load() => Vault.Read<List<Account>>(path) ?? [];
     public void Save(IEnumerable<Account> accounts) => Vault.Write(path, accounts);
 }

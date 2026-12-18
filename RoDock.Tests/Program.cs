@@ -34,7 +34,28 @@ Check(!File.ReadAllText(path).Contains("SECRET-COOKIE"), "store file must not co
 var back = store.Load().Single();
 Check(back.Name == "alt1" && back.Cookie == "SECRET-COOKIE" && back.UserId == 7 && back.PlaceId == 123 && back.PrivateServerLink.Contains("ABC"), "store round-trip");
 Check(back.Status == "Idle" && !back.Running, "live state must not be persisted");
+Check(store.FilePath == path, "store exposes its file path");
 File.Delete(path);
+
+// Account TileLabel: includes retry countdown when retrying, falls back to Label otherwise.
+var tileAcc = new Account { Name = "t" };
+tileAcc.Report("Left the game. Retrying in 24s", Kind.Warn);
+Check(tileAcc.TileLabel == "Retrying · 24s", "tile label shows retry countdown");
+tileAcc.Report("In game", Kind.Good);
+Check(tileAcc.TileLabel == "In game", "tile label falls back to Label");
+Check(!Roblox.FocusClient([]), "focus client returns false with no pids");
+
+// Smart game ID / URL auto-formatter.
+Check(Roblox.ParseGameInput("4924922222") == new ParsedGameInput(4924922222, null), "parse plain Place ID");
+Check(Roblox.ParseGameInput(" 4,924,922,222 ") == new ParsedGameInput(4924922222, null), "parse formatted Place ID");
+Check(Roblox.ParseGameInput("https://www.roblox.com/games/4924922222/Brookhaven-RP") == new ParsedGameInput(4924922222, null), "parse standard game URL");
+Check(Roblox.ParseGameInput("https://www.roblox.com/games/4924922222/Brookhaven?privateServerLinkCode=XYZ") == new ParsedGameInput(4924922222, "https://www.roblox.com/games/4924922222/Brookhaven?privateServerLinkCode=XYZ"), "parse private server URL extracts both");
+Check(Roblox.ParseGameInput("https://www.roblox.com/share?code=0ac3ad5cec2742449f1b430f67255478&type=Server") == new ParsedGameInput(null, "https://www.roblox.com/share?code=0ac3ad5cec2742449f1b430f67255478&type=Server"), "parse share link");
+var fmtAcc = new Account { Name = "fmt" };
+fmtAcc.PlaceInput = "https://www.roblox.com/games/920587237/Adopt-Me";
+Check(fmtAcc.PlaceId == 920587237 && fmtAcc.PlaceInput == "920587237", "Account.PlaceInput auto-formats URL to PlaceId");
+fmtAcc.PlaceInput = "https://www.roblox.com/games/4924922222/Brookhaven?privateServerLinkCode=ABC";
+Check(fmtAcc.PlaceId == 4924922222 && fmtAcc.PrivateServerLink.Contains("ABC"), "Account.PlaceInput also fills PrivateServerLink");
 
 // History (dashboard charts): minutes and rejoins add up per hour/day/account, survive a save and reload, and old hours are dropped.
 var hpath = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".json");
@@ -42,6 +63,9 @@ var hist0 = new History(hpath);
 hist0.InGameMinute(7); hist0.InGameMinute(7); hist0.InGameMinute(8); hist0.Rejoin();
 hist0.Add(DateTime.UtcNow.AddDays(-20), 7, 500, 9); // too old to keep
 hist0.Save();
+var mtime = File.GetLastWriteTimeUtc(hpath);
+hist0.Save(); // clean save should skip disk write
+Check(File.GetLastWriteTimeUtc(hpath) == mtime, "history: clean Save() does not rewrite file");
 var hist1 = new History(hpath);
 Check(hist1.MinutesPerAccount(7)[7] == 2 && hist1.MinutesPerAccount(7)[8] == 1, "history: minutes per account survive a reload");
 Check(hist1.RejoinsPerDay(7)[^1].Rejoins == 1 && hist1.RejoinsPerDay(7).Length == 7, "history: today's rejoin counted, 7 days returned");
@@ -266,7 +290,7 @@ static void RunPreview(string outDir)
         Velopack.VelopackApp.Build().Run(); // the real app does this in Program.Main
         var app = new RoDock.App();
         app.InitializeComponent();
-        foreach (var mode in new[] { "full", "light", "simple", "empty", "midnight", "themes", "add", "account", "discord", "tall" })
+        foreach (var mode in new[] { "full", "light", "simple", "games", "empty", "midnight", "themes", "add", "account", "discord", "tall" })
         {
             var simple = mode == "simple";
             var custom = new Theme("Custom", "#102A43", "#1B3B5A", "#0B1F33", "#FF7A59", "#FFFFFF");
@@ -301,6 +325,7 @@ static void RunPreview(string outDir)
                 a[2].Running = true; a[2].Report("Joining...", Kind.Working);
                 a[3].Report("Set a Place ID first", Kind.Bad);
             }
+            if (mode == "games") w.GamesRadio.IsChecked = true;
             if (mode == "themes") w.ThemeToggle.IsChecked = true;
             if (mode == "add") w.AddPanel.Visibility = Visibility.Visible;
             if (mode == "discord") w.DiscordPanel.Visibility = Visibility.Visible;
