@@ -734,20 +734,78 @@
             </Border>
 
             <!-- Roblox settings -->
-            <Border x:Name="RobloxSettingsPanel" Style="{StaticResource SheetBorder}" Width="460">
+            <Border x:Name="RobloxSettingsPanel" Style="{StaticResource SheetBorder}" Width="520">
                 <StackPanel>
                     <Grid Height="56">
                         <TextBlock Text="Roblox settings" Style="{StaticResource H}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                         <Button Content="Done" Style="{StaticResource GhostButton}" FontWeight="SemiBold" HorizontalAlignment="Right" Margin="0,0,8,0" Click="Sheet_Done" />
                     </Grid>
                     <StackPanel Margin="20,0,20,20">
-                        <TextBlock TextWrapping="Wrap" Style="{StaticResource Footnote}" FontSize="15" Margin="4,0,4,0"
-                                   Text="Roblox forgets in-game settings (graphics quality, FPS cap, volume...) every time a client starts. Set them how you like in a Roblox window, close that window, then save: RoDock puts them back before every launch." />
-                        <Border Background="{DynamicResource Cell}" CornerRadius="10" Padding="14,12" Margin="0,16,0,16">
-                            <TextBlock x:Name="RobloxSettingsState" TextWrapping="Wrap" />
+                        <TextBlock Text="In-game settings" Style="{StaticResource CardLabel}" Margin="4,0,0,6" />
+                        <TextBlock TextWrapping="Wrap" Style="{StaticResource Footnote}" FontSize="14" Margin="4,0,4,0"
+                                   Text="Roblox forgets graphics, FPS cap and volume on launch. Change them in Roblox, close it, then save here." />
+                        <Border Background="{DynamicResource Cell}" CornerRadius="10" Padding="14,10" Margin="0,10,0,10">
+                            <TextBlock x:Name="RobloxSettingsState" TextWrapping="Wrap" FontSize="14" />
                         </Border>
-                        <Button Content="Save my current Roblox settings" Click="SaveRobloxSettings_Click" Style="{StaticResource PrimaryButton}" Height="48" FontSize="17" />
-                        <Button Content="Stop applying" Click="ClearRobloxSettings_Click" Style="{StaticResource GhostButton}" Height="44" Margin="0,6,0,0" />
+                        <Grid>
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                            <Button Content="Save current settings" Click="SaveRobloxSettings_Click" Style="{StaticResource PrimaryButton}" Height="40" />
+                            <Button Grid.Column="1" Content="Stop applying" Click="ClearRobloxSettings_Click" Style="{StaticResource GhostButton}" Height="40" Margin="8,0,0,0" />
+                        </Grid>
+
+                        <Border Height="1" Background="{DynamicResource Line}" Margin="0,18" />
+
+                        <DockPanel Margin="4,0,0,6">
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                <Button Content="Refresh" Style="{StaticResource GhostButton}" Height="24" Padding="8,0" FontSize="13" Click="RefreshVersions_Click" />
+                                <Button Content="Open folder" Style="{StaticResource GhostButton}" Height="24" Padding="8,0" FontSize="13" Click="OpenVersionsFolder_Click" />
+                            </StackPanel>
+                            <TextBlock Text="Roblox version" Style="{StaticResource CardLabel}" VerticalAlignment="Center" />
+                        </DockPanel>
+                        <TextBlock TextWrapping="Wrap" Style="{StaticResource Footnote}" FontSize="14" Margin="4,0,4,10"
+                                   Text="Pin a build so RoDock launches it directly without auto-updating. Protect a copy so browser updates can't wipe it." />
+                        <ScrollViewer MaxHeight="180" VerticalScrollBarVisibility="Auto">
+                            <ItemsControl x:Name="VersionList">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border CornerRadius="10" Padding="12,8" Margin="0,0,0,6" Cursor="Hand" BorderThickness="1" MouseLeftButtonUp="PickVersion_Click">
+                                            <Border.Style>
+                                                <Style TargetType="Border">
+                                                    <Setter Property="Background" Value="{DynamicResource Cell}" />
+                                                    <Setter Property="BorderBrush" Value="Transparent" />
+                                                    <Style.Triggers>
+                                                        <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{DynamicResource CardHi}" /></Trigger>
+                                                        <DataTrigger Binding="{Binding Selected}" Value="True">
+                                                            <Setter Property="Background" Value="{DynamicResource AccentSoft}" />
+                                                            <Setter Property="BorderBrush" Value="{DynamicResource Accent}" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Border.Style>
+                                            <Grid>
+                                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                                <StackPanel>
+                                                    <TextBlock Text="{Binding Label}" FontWeight="SemiBold" FontSize="14" TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock Text="{Binding Note}" Style="{StaticResource Footnote}" FontSize="12" TextTrimming="CharacterEllipsis" />
+                                                </StackPanel>
+                                                <Ellipse Grid.Column="1" Width="8" Height="8" Fill="{DynamicResource Accent}" VerticalAlignment="Center" Margin="10,0,2,0">
+                                                    <Ellipse.Style>
+                                                        <Style TargetType="Ellipse">
+                                                            <Setter Property="Visibility" Value="Collapsed" />
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding Selected}" Value="True"><Setter Property="Visibility" Value="Visible" /></DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </Ellipse.Style>
+                                                </Ellipse>
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                        <Button x:Name="ArchiveVersionBtn" Content="Protect pinned copy" Style="{StaticResource AccentButton}" Height="40" Margin="0,6,0,0"
+                                Click="ArchiveVersion_Click" Visibility="Collapsed" />
                     </StackPanel>
                 </StackPanel>
             </Border>

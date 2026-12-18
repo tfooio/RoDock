@@ -480,6 +480,7 @@ public partial class MainWindow : Window
     {
         RobloxSettingsPanel.Visibility = RobloxSettingsPanel.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
         ShowRobloxSettingsState();
+        RefreshVersionsUi();
     }
 
     void ShowRobloxSettingsState() => RobloxSettingsState.Text = RobloxSettings.Default.HasSaved
@@ -498,6 +499,64 @@ public partial class MainWindow : Window
         try { RobloxSettings.Default.Clear(); Message.Text = "Stopped. Roblox uses its own settings again."; }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Message.Text = ex.Message; }
         ShowRobloxSettingsState();
+    }
+
+    void RefreshVersionsUi()
+    {
+        VersionList.ItemsSource = Roblox.InstalledVersions();
+        var pin = Roblox.PinnedVersion;
+        if (pin is null)
+        {
+            ArchiveVersionBtn.Visibility = Visibility.Collapsed;
+            return;
+        }
+        ArchiveVersionBtn.Visibility = Visibility.Visible;
+        ArchiveVersionBtn.IsEnabled = true;
+        ArchiveVersionBtn.Content = Roblox.IsArchived(pin)
+            ? $"Remove protected copy of {pin}"
+            : $"Protect local copy of {pin}";
+    }
+
+    void PickVersion_Click(object s, MouseButtonEventArgs e)
+    {
+        var opt = (RobloxVersionOption)((FrameworkElement)s).DataContext;
+        try
+        {
+            Roblox.SetPinnedVersion(opt.Version);
+            RefreshVersionsUi();
+            Message.Text = opt.Version is null ? "Following the latest Roblox build." : $"Pinned Roblox to {opt.Version}.";
+        }
+        catch (Exception ex) { Message.Text = ex.Message; }
+    }
+
+    async void ArchiveVersion_Click(object s, RoutedEventArgs e)
+    {
+        if (Roblox.PinnedVersion is not { } pin) return;
+        ArchiveVersionBtn.IsEnabled = false;
+        try
+        {
+            if (Roblox.IsArchived(pin))
+            {
+                Roblox.DeleteArchivedVersion(pin);
+                Message.Text = $"Removed protected copy of {pin}.";
+            }
+            else
+            {
+                ArchiveVersionBtn.Content = $"Protecting {pin}...";
+                await Roblox.ArchiveVersion(pin);
+                Message.Text = $"Protected {pin} — browser updates can no longer wipe it.";
+            }
+        }
+        catch (Exception ex) { Message.Text = $"Could not update protected copy: {ex.Message}"; }
+        RefreshVersionsUi();
+    }
+
+    void RefreshVersions_Click(object s, RoutedEventArgs e) => RefreshVersionsUi();
+
+    void OpenVersionsFolder_Click(object s, RoutedEventArgs e)
+    {
+        try { Roblox.OpenVersionsFolder(); }
+        catch (Exception ex) { Message.Text = ex.Message; }
     }
 
     // ---- discord ----

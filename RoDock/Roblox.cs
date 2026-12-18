@@ -17,6 +17,9 @@ public record GameEntry(long PlaceId, long UniverseId, string Name, int Playing,
     public string Meta => LikePercent > 0 ? $"{PlayingText} playing · {LikePercent}% liked" : $"{PlayingText} playing";
 }
 
+/// One selectable Roblox client build (Version == null means "follow latest").
+public record RobloxVersionOption(string? Version, string Label, string Note, bool Archived, bool Selected);
+
 /// The cookie was rejected by Roblox: stop retrying, the user must re-add the account.
 public class AuthException() : Exception("Cookie expired. Re-add the account.");
 
@@ -199,17 +202,118 @@ public static class Roblox
     }
 
     static readonly string VersionsDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Roblox", "Versions");
+    static readonly string DataDir = Environment.GetEnvironmentVariable("RODOCK_DATA") ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "RoDock");
+    static readonly string ArchivedVersionsDir = Path.Combine(DataDir, "versions");
 
     /// The newest Roblox client's exe if it is installed, else null (offline, or the update is not downloaded yet).
     /// Going through Windows' roblox-player: handler instead starts whatever older build it was registered to, which then updates and
     /// hands the launch on, and that is where the stub, the double launches and the stale idle copies came from.
-    static readonly string PinFile = Path.Combine(Environment.GetEnvironmentVariable("RODOCK_DATA") ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "RoDock"), "roblox-version.txt");
+    static readonly string PinFile = Path.Combine(DataDir, "roblox-version.txt");
+
+    public static string? PinnedVersion =>
+        File.Exists(PinFile) && File.ReadAllText(PinFile).Trim() is { Length: > 0 } pin ? pin : null;
+
+    public static bool IsArchived(string? version) => PlayerExe(version, ArchivedVersionsDir) is not null;
+
+    public static void SetPinnedVersion(string? version)
+    {
+        if (string.IsNullOrWhiteSpace(version))
+        {
+            if (File.Exists(PinFile)) File.Delete(PinFile);
+            return;
+        }
+        version = version.Trim();
+        if (!Regex.IsMatch(version, "^version-[0-9a-f]{8,32}$"))
+            throw new ArgumentException("Version must look like version-xxxxxxxxxxxxxxxx.");
+        Directory.CreateDirectory(Path.GetDirectoryName(PinFile)!);
+        File.WriteAllText(PinFile, version);
+    }
+
+    /// Lists "Follow latest" followed by all locally installed or protected Roblox builds, newest first.
+    public static List<RobloxVersionOption> InstalledVersions() => InstalledVersions(VersionsDir, ArchivedVersionsDir, PinnedVersion);
+
+    internal static List<RobloxVersionOption> InstalledVersions(string versionsDir, string archivedDir, string? pinned)
+    {
+        var found = new Dictionary<string, (DateTime Written, bool Archived)>(StringComparer.OrdinalIgnoreCase);
+
+        void Scan(string dir, bool archived)
+        {
+            if (!Directory.Exists(dir)) return;
+            foreach (var sub in Directory.EnumerateDirectories(dir, "version-*"))
+            {
+                var name = Path.GetFileName(sub);
+                if (PlayerExe(name, dir) is not { } exe) continue;
+                var written = File.GetLastWriteTime(exe);
+                if (found.TryGetValue(name, out var prev))
+                    found[name] = (written > prev.Written ? written : prev.Written, prev.Archived || archived);
+                else
+                    found[name] = (written, archived);
+            }
+        }
+
+        Scan(archivedDir, true);
+        Scan(versionsDir, false);
+
+        var list = new List<RobloxVersionOption>
+        {
+            new(null, "Follow latest", "Auto-updates when Roblox releases a new build", false, pinned is null)
+        };
+
+        foreach (var kv in found.OrderByDescending(x => x.Value.Written))
+        {
+            var note = kv.Value.Archived ? $"{kv.Value.Written:MMM d, yyyy} · Protected copy" : $"{kv.Value.Written:MMM d, yyyy}";
+            list.Add(new(kv.Key, kv.Key, note, kv.Value.Archived, string.Equals(kv.Key, pinned, StringComparison.OrdinalIgnoreCase)));
+        }
+
+        if (pinned is not null && !found.ContainsKey(pinned))
+            list.Add(new(pinned, pinned, "Not installed on this PC", false, true));
+
+        return list;
+    }
+
+    /// Copies an installed version into %APPDATA%\RoDock\versions\ so browser updates cannot wipe it.
+    public static Task ArchiveVersion(string version) => ArchiveVersion(version, VersionsDir, ArchivedVersionsDir);
+
+    internal static Task ArchiveVersion(string version, string versionsDir, string archivedDir) => Task.Run(() =>
+    {
+        if (PlayerExe(version, versionsDir) is null)
+            throw new InvalidOperationException($"{version} is not installed in Roblox's Versions folder.");
+        var src = Path.Combine(versionsDir, version);
+        var dst = Path.Combine(archivedDir, version);
+        var tmp = dst + ".tmp";
+        if (Directory.Exists(tmp)) Directory.Delete(tmp, true);
+        CopyDirectory(src, tmp);
+        if (Directory.Exists(dst)) Directory.Delete(dst, true);
+        Directory.Move(tmp, dst);
+    });
+
+    public static void DeleteArchivedVersion(string version)
+    {
+        if (!Regex.IsMatch(version, "^version-[0-9a-f]{8,32}$")) return;
+        var dst = Path.Combine(ArchivedVersionsDir, version);
+        if (Directory.Exists(dst)) Directory.Delete(dst, true);
+    }
+
+    public static void OpenVersionsFolder()
+    {
+        Directory.CreateDirectory(VersionsDir);
+        Process.Start(new ProcessStartInfo(VersionsDir) { UseShellExecute = true });
+    }
+
+    static void CopyDirectory(string sourceDir, string destDir)
+    {
+        Directory.CreateDirectory(destDir);
+        foreach (var file in Directory.EnumerateFiles(sourceDir))
+            File.Copy(file, Path.Combine(destDir, Path.GetFileName(file)), overwrite: true);
+        foreach (var dir in Directory.EnumerateDirectories(sourceDir))
+            CopyDirectory(dir, Path.Combine(destDir, Path.GetFileName(dir)));
+    }
 
     /// A version named in roblox-version.txt (e.g. version-f0ea5da9412f4e35) is used instead of the latest; delete the file to follow the latest again.
-    /// A pin that isn't installed fails the launch rather than silently running another build.
+    /// Checks the protected copy first, then Roblox's Versions folder. A pin that isn't installed fails the launch rather than silently running another build.
     internal static async Task<string?> WantedPlayerExe() =>
-        File.Exists(PinFile) && File.ReadAllText(PinFile).Trim() is { Length: > 0 } pin
-            ? PlayerExe(pin, VersionsDir) ?? throw new InvalidOperationException($"Pinned Roblox {pin} is not installed")
+        PinnedVersion is { } pin
+            ? PlayerExe(pin, ArchivedVersionsDir) ?? PlayerExe(pin, VersionsDir) ?? throw new InvalidOperationException($"Pinned Roblox {pin} is not installed")
             : await LatestPlayerExe();
 
     static async Task<string?> LatestPlayerExe()

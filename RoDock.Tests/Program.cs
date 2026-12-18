@@ -57,6 +57,32 @@ Check(fmtAcc.PlaceId == 920587237 && fmtAcc.PlaceInput == "920587237", "Account.
 fmtAcc.PlaceInput = "https://www.roblox.com/games/4924922222/Brookhaven?privateServerLinkCode=ABC";
 Check(fmtAcc.PlaceId == 4924922222 && fmtAcc.PrivateServerLink.Contains("ABC"), "Account.PlaceInput also fills PrivateServerLink");
 
+// Roblox version pinning & archiving.
+{
+    var vRoot = Path.Combine(Path.GetTempPath(), "rl-ver-" + Guid.NewGuid());
+    var vInst = Path.Combine(vRoot, "inst");
+    var vArch = Path.Combine(vRoot, "arch");
+    var ver = "version-dd5930ab197f4590";
+    Directory.CreateDirectory(Path.Combine(vInst, ver));
+    File.WriteAllText(Path.Combine(vInst, ver, "RobloxPlayerBeta.exe"), "fake");
+
+    var list1 = Roblox.InstalledVersions(vInst, vArch, null);
+    Check(list1.Count == 2 && list1[0].Version is null && list1[0].Selected && list1[1].Version == ver && !list1[1].Archived, "installed versions lists Follow latest + installed build");
+
+    await Roblox.ArchiveVersion(ver, vInst, vArch);
+    Check(Roblox.PlayerExe(ver, vArch) is not null, "ArchiveVersion copies build to protected folder");
+
+    var list2 = Roblox.InstalledVersions(vInst, vArch, ver);
+    Check(list2.Single(x => x.Version == ver) is { Archived: true, Selected: true }, "archived pinned version is marked protected & selected");
+
+    Roblox.SetPinnedVersion(ver);
+    Check(Roblox.PinnedVersion == ver, "SetPinnedVersion writes pin file");
+    Roblox.SetPinnedVersion(null);
+    Check(Roblox.PinnedVersion is null, "SetPinnedVersion(null) clears pin file");
+
+    Directory.Delete(vRoot, true);
+}
+
 // History (dashboard charts): minutes and rejoins add up per hour/day/account, survive a save and reload, and old hours are dropped.
 var hpath = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".json");
 var hist0 = new History(hpath);
