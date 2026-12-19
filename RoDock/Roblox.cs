@@ -170,14 +170,29 @@ public static class Roblox
             : throw new InvalidOperationException("Could not read the private server access code (bad link, or Roblox changed the page).");
     }
 
-    public static string BuildLaunchUri(string ticket, long placeId, string? accessCode, string? linkCode, string trackerId, long launchTimeMs)
-    {
-        var request = accessCode is null
+    static string BuildPlaceLauncherUrl(long placeId, string? accessCode, string? linkCode, string trackerId) =>
+        accessCode is null
             ? $"https://assetgame.roblox.com/game/PlaceLauncher.ashx?request=RequestGame&browserTrackerId={trackerId}&placeId={placeId}&isPlayTogetherGame=false"
             : $"https://assetgame.roblox.com/game/PlaceLauncher.ashx?request=RequestPrivateGame&placeId={placeId}&accessCode={accessCode}&linkCode={linkCode}";
+
+    public static string BuildLaunchUri(string ticket, long placeId, string? accessCode, string? linkCode, string trackerId, long launchTimeMs)
+    {
+        var request = BuildPlaceLauncherUrl(placeId, accessCode, linkCode, trackerId);
         return $"roblox-player:1+launchmode:play+gameinfo:{ticket}+launchtime:{launchTimeMs}+placelauncherurl:{Uri.EscapeDataString(request)}" +
                $"+browsertrackerid:{trackerId}+robloxLocale:en_us+gameLocale:en_us+channel:+LaunchExp:InApp";
     }
+
+    /// Direct client arguments for a pinned Roblox build: bypasses RobloxPlayerBeta's URI bootstrapper so it does not auto-update to the latest build.
+    public static string[] BuildDirectArgs(string ticket, long placeId, string? accessCode, string? linkCode, string trackerId, long launchTimeMs) =>
+    [
+        "--app",
+        "-t", ticket,
+        "-j", BuildPlaceLauncherUrl(placeId, accessCode, linkCode, trackerId),
+        "-b", trackerId,
+        $"--launchtime={launchTimeMs}",
+        "--rloc", "en_us",
+        "--gloc", "en_us",
+    ];
 
     public static bool IsProtocolRegistered(string scheme)
     {
@@ -304,17 +319,33 @@ public static class Roblox
     {
         Directory.CreateDirectory(destDir);
         foreach (var file in Directory.EnumerateFiles(sourceDir))
-            File.Copy(file, Path.Combine(destDir, Path.GetFileName(file)), overwrite: true);
+        {
+            var name = Path.GetFileName(file);
+            // Omit the updater inside RoDock's protected copy so WindowsUpdateController cannot spawn it to overwrite or relaunch a newer build.
+            if (name.Equals("RobloxPlayerInstaller.exe", StringComparison.OrdinalIgnoreCase)) continue;
+            File.Copy(file, Path.Combine(destDir, name), overwrite: true);
+        }
         foreach (var dir in Directory.EnumerateDirectories(sourceDir))
             CopyDirectory(dir, Path.Combine(destDir, Path.GetFileName(dir)));
     }
 
     /// A version named in roblox-version.txt (e.g. version-f0ea5da9412f4e35) is used instead of the latest; delete the file to follow the latest again.
     /// Checks the protected copy first, then Roblox's Versions folder. A pin that isn't installed fails the launch rather than silently running another build.
-    internal static async Task<string?> WantedPlayerExe() =>
-        PinnedVersion is { } pin
-            ? PlayerExe(pin, ArchivedVersionsDir) ?? PlayerExe(pin, VersionsDir) ?? throw new InvalidOperationException($"Pinned Roblox {pin} is not installed")
-            : await LatestPlayerExe();
+    internal static async Task<string?> WantedPlayerExe()
+    {
+        if (PinnedVersion is { } pin)
+        {
+            if (PlayerExe(pin, ArchivedVersionsDir) is { } archived)
+            {
+                // Strip RobloxPlayerInstaller.exe from any protected copy created by an earlier RoDock build.
+                var updater = Path.Combine(Path.GetDirectoryName(archived)!, "RobloxPlayerInstaller.exe");
+                try { if (File.Exists(updater)) File.Delete(updater); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                return archived;
+            }
+            return PlayerExe(pin, VersionsDir) ?? throw new InvalidOperationException($"Pinned Roblox {pin} is not installed");
+        }
+        return await LatestPlayerExe();
+    }
 
     static async Task<string?> LatestPlayerExe()
     {
@@ -361,7 +392,8 @@ public static class Roblox
         var ticket = await GetAuthTicket(cookie);
         ct.ThrowIfCancellationRequested();
         var tracker = $"{Random.Shared.Next(100000, 175000)}{Random.Shared.Next(100000, 900000)}";
-        var uri = BuildLaunchUri(ticket, placeId, access, code, tracker, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+        var launchTimeMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var uri = BuildLaunchUri(ticket, placeId, access, code, tracker, launchTimeMs);
         // Windows hands this string to Roblox's registered handler; whitespace could smuggle extra command-line arguments.
         if (uri.Any(char.IsWhiteSpace)) throw new InvalidOperationException("Refusing to launch: unexpected characters in the launch link.");
 
@@ -371,7 +403,15 @@ public static class Roblox
         var before = RobloxPids();
         var existing = before.Select(pid => (Pid: pid, Log: ClientLog.For(pid))).Where(x => x.Log is not null).ToList();
         foreach (var x in existing) x.Log!.Poll(); // skip what they logged before this launch
-        if (await WantedPlayerExe() is { } exe) Process.Start(new ProcessStartInfo(exe) { ArgumentList = { uri } }); // the same command line Roblox's own installer uses
+        if (await WantedPlayerExe() is { } exe)
+        {
+            var psi = new ProcessStartInfo(exe);
+            if (PinnedVersion is not null)
+                foreach (var arg in BuildDirectArgs(ticket, placeId, access, code, tracker, launchTimeMs)) psi.ArgumentList.Add(arg);
+            else
+                psi.ArgumentList.Add(uri); // the same command line Roblox's own installer uses
+            Process.Start(psi);
+        }
         else Process.Start(new ProcessStartInfo(uri) { UseShellExecute = true }); // not installed yet: the registered launcher downloads it
 
         // Roblox's launch link often starts a stale stub first (it starts the installer and exits after 3-7 s); the installer then

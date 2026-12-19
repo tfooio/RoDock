@@ -65,12 +65,17 @@ Check(fmtAcc.PlaceId == 4924922222 && fmtAcc.PrivateServerLink.Contains("ABC"), 
     var ver = "version-dd5930ab197f4590";
     Directory.CreateDirectory(Path.Combine(vInst, ver));
     File.WriteAllText(Path.Combine(vInst, ver, "RobloxPlayerBeta.exe"), "fake");
+    File.WriteAllText(Path.Combine(vInst, ver, "RobloxPlayerInstaller.exe"), "fake-updater");
 
     var list1 = Roblox.InstalledVersions(vInst, vArch, null);
     Check(list1.Count == 2 && list1[0].Version is null && list1[0].Selected && list1[1].Version == ver && !list1[1].Archived, "installed versions lists Follow latest + installed build");
 
     await Roblox.ArchiveVersion(ver, vInst, vArch);
     Check(Roblox.PlayerExe(ver, vArch) is not null, "ArchiveVersion copies build to protected folder");
+    Check(!File.Exists(Path.Combine(vArch, ver, "RobloxPlayerInstaller.exe")), "ArchiveVersion omits RobloxPlayerInstaller.exe");
+
+    var direct = Roblox.BuildDirectArgs("TICKET", 123, "aaaa-bbbb", "LINK", "999", 42);
+    Check(direct.Contains("--app") && direct.Contains("TICKET") && direct.Any(a => a.Contains("RequestPrivateGame") && a.Contains("accessCode=aaaa-bbbb")), "BuildDirectArgs builds direct launch arguments");
 
     var list2 = Roblox.InstalledVersions(vInst, vArch, ver);
     Check(list2.Single(x => x.Version == ver) is { Archived: true, Selected: true }, "archived pinned version is marked protected & selected");
