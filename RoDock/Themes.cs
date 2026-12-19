@@ -24,11 +24,17 @@ public static class Themes
 {
     public static readonly Theme[] Presets =
     [
-        // iOS system colours: grouped background, secondary grouped background, sidebar, tint, label. Dark and Light are the two system looks; the rest only change the tint.
+        // iOS system colours + seasonal & lively palettes.
         new("Dark", "#000000", "#1C1C1E", "#121214", "#0A84FF", "#FFFFFF"),
         new("Light", "#F2F2F7", "#FFFFFF", "#E8E8ED", "#007AFF", "#000000"),
+        new("Christmas", "#091410", "#14261E", "#0E1C16", "#E53935", "#F4FAF6"),
+        new("Winter", "#07131E", "#112436", "#0B1B29", "#5AC8FA", "#ECF7FF"),
         new("Midnight", "#05060F", "#14172B", "#0B0D1E", "#7D7AFF", "#F2F3FF"),
         new("Forest", "#000000", "#1C1C1E", "#121214", "#30D158", "#FFFFFF"),
+        new("Sakura", "#140B12", "#241520", "#1A0F18", "#FF7EB6", "#FFF2F8"),
+        new("Cyber", "#080714", "#15122B", "#0E0C1E", "#00E5C4", "#EEF5FF"),
+        new("Sunset", "#160D0F", "#26171A", "#1C1113", "#FF6B4A", "#FFF4F0"),
+        new("Matcha", "#0D1510", "#19261E", "#121D16", "#8CD867", "#F3FAF0"),
         new("Rose", "#000000", "#1C1C1E", "#121214", "#FF375F", "#FFFFFF"),
         new("Amber", "#000000", "#1C1C1E", "#121214", "#FF9F0A", "#FFFFFF"),
     ];

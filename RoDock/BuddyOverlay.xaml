@@ -1,0 +1,8 @@
+<Window x:Class="RoDock.BuddyOverlay"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        WindowStyle="None" AllowsTransparency="True" Background="Transparent"
+        Topmost="True" ShowInTaskbar="False" ResizeMode="NoResize" ShowActivated="False"
+        Height="112">
+    <Canvas x:Name="Stage" Background="Transparent" ClipToBounds="True" />
+</Window>

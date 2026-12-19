@@ -9,7 +9,7 @@ namespace RoDock;
 
 /// Resume = user ids of accounts that were running when an update restarted the app; they are started again on the next launch.
 /// ThemeName = the chosen theme; Themes = only the themes that differ from the built-in ones (edited built-ins and the user's own).
-public record Settings(bool Simple = false, bool Multi = true, long[]? Resume = null, string? ThemeName = null, Theme[]? Themes = null, bool Animations = true);
+public record Settings(bool Simple = false, bool Multi = true, long[]? Resume = null, string? ThemeName = null, Theme[]? Themes = null, bool Animations = true, bool Buddies = false, string? BuddyTheme = null);
 
 public record ThemeChip(string Name, Brush A, Brush B, Brush C, bool Selected);
 public record SlotVm(string Key, string Label, Brush Fill, Brush Ink, string Hex);
@@ -51,6 +51,8 @@ public partial class MainWindow : Window
     Account? _confirmRemove;
     readonly System.Windows.Threading.DispatcherTimer _toastTimer = new() { Interval = TimeSpan.FromSeconds(5) };
     System.Windows.Forms.NotifyIcon? _tray;
+    BuddyOverlay? _buddies;
+    string _buddyTheme = "Christmas";
 
     public ObservableCollection<Account> Accounts => _accounts;
 
@@ -65,6 +67,7 @@ public partial class MainWindow : Window
         _bot.StateChanged += connected => Dispatcher.InvokeAsync(() => UpdateDiscordUi(connected));
         _history = new History(Path.Combine(Path.GetDirectoryName(settingsPath)!, "history.json"));
         InitializeComponent();
+        SourceInitialized += (_, _) => ApplyRoundedCorners();
 
         // Entrances: whatever becomes visible eases in. Sheets rise further than views, and the dimmed screen behind them fades. Popovers grow from 0.95 at their trigger instead of rising.
         foreach (UIElement p in new UIElement[] { DashView, EmptyView, SimpleView, GamesView, UpdateToast })
@@ -101,11 +104,15 @@ public partial class MainWindow : Window
         CardsRadio.IsChecked = !s.Simple;
         MultiBox.IsChecked = _multiWanted = s.Multi;
         RoDock.Animations.State.On = s.Animations;
+        _buddyTheme = BuddySprites.Themes.Contains(s.BuddyTheme) ? s.BuddyTheme! : "Christmas";
+        RefreshBuddyThemeUi();
+        BuddiesBox.IsChecked = s.Buddies;
         _ready = true;
         RoDock.Animations.State.PropertyChanged += (_, _) => SaveSettings();
         try { if (Vault.Read<DiscordConfig>(_discordPath) is { } cfg) _ = ConnectDiscord(cfg); }
         catch (Exception ex) { ShowToast($"Could not read Discord settings: {ex.Message}"); }
         if (s.Multi) ApplyMulti();
+        if (s.Buddies) SetBuddies(true);
         OnAccountsChanged();
 
         // Once a minute: count who is in game for the charts.
@@ -125,6 +132,8 @@ public partial class MainWindow : Window
             _ = _bot.Disconnect();
             Roblox.SetMultiInstance(false);
             if (_tray is not null) { _tray.Visible = false; _tray.Dispose(); _tray = null; }
+            _buddies?.Close();
+            _buddies = null;
         };
 
         if (s.Resume is { Length: > 0 })
@@ -154,10 +163,27 @@ public partial class MainWindow : Window
 
     // ---- mini widget & system tray ----
 
+    [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
+    static extern int DwmSetWindowAttribute(nint hwnd, int attr, ref int val, int size);
+
+    /// Asks Windows 11 DWM for native rounded window corners (prevents sharp black corners around Mini Widget and full window).
+    void ApplyRoundedCorners()
+    {
+        try
+        {
+            var hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+            if (hwnd == 0) return;
+            var pref = 2; // DWMWCP_ROUND
+            DwmSetWindowAttribute(hwnd, 33, ref pref, sizeof(int)); // DWMWA_WINDOW_CORNER_PREFERENCE
+        }
+        catch { }
+    }
+
     internal void SetMiniMode(bool on)
     {
         if (_mini == on) return;
         _mini = on;
+        MaxButton.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
         if (on)
         {
             CloseSheets();
@@ -919,9 +945,51 @@ public partial class MainWindow : Window
         }
     }
 
+    void SetBuddies(bool on)
+    {
+        if (on && _buddies is null)
+        {
+            _buddies = new BuddyOverlay(_accounts, _buddyTheme, a =>
+            {
+                if (a.Running && Roblox.FocusClient(a.Pids)) return;
+                RestoreFromTray();
+                Select(a);
+            });
+            _buddies.Show();
+        }
+        else if (!on && _buddies is not null)
+        {
+            _buddies.Close();
+            _buddies = null;
+        }
+    }
+
+    void RefreshBuddyThemeUi()
+    {
+        var active = (Style)FindResource("AccentButton");
+        var normal = (Style)FindResource(typeof(System.Windows.Controls.Button));
+        foreach (var btn in new[] { BuddyChristmasBtn, BuddyClassicBtn, BuddyCatsBtn, BuddyBotsBtn })
+            btn.Style = (string)btn.Tag == _buddyTheme ? active : normal;
+    }
+
+    void Buddies_Changed(object s, RoutedEventArgs e)
+    {
+        if (!_ready) return;
+        SetBuddies(BuddiesBox.IsChecked == true);
+        SaveSettings();
+    }
+
+    void BuddyTheme_Click(object s, RoutedEventArgs e)
+    {
+        _buddyTheme = (string)((FrameworkElement)s).Tag;
+        RefreshBuddyThemeUi();
+        _buddies?.SetTheme(_buddyTheme);
+        SaveSettings();
+    }
+
     void SaveSettings(long[]? resume = null)
     {
-        try { Directory.CreateDirectory(Dir); File.WriteAllText(_settingsPath, JsonSerializer.Serialize(new Settings(ListRadio.IsChecked == true, _multiWanted, resume, _theme.Name, _themes.Where(t => !Themes.Presets.Contains(t)).ToArray(), RoDock.Animations.State.On))); }
+        try { Directory.CreateDirectory(Dir); File.WriteAllText(_settingsPath, JsonSerializer.Serialize(new Settings(ListRadio.IsChecked == true, _multiWanted, resume, _theme.Name, _themes.Where(t => !Themes.Presets.Contains(t)).ToArray(), RoDock.Animations.State.On, BuddiesBox.IsChecked == true, _buddyTheme))); }
         catch { } // a lost preference is not worth an error dialog
     }
 }

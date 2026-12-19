@@ -48,6 +48,11 @@ tileAcc.MemoryBytes = 1536L * 1024 * 1024;
 Check(tileAcc.TelemetryText == "2h 15m · 1.5 GB", "telemetry formats uptime and RAM");
 Check(!Roblox.FocusClient([]), "focus client returns false with no pids");
 
+// Pixel-art Desktop Buddy sprites render cleanly for all costumes and poses.
+foreach (var bTheme in BuddySprites.Themes)
+    foreach (var pose in Enum.GetValues<BuddyPose>())
+        Check(BuddySprites.Render(bTheme, pose, 156) is { PixelWidth: 16, PixelHeight: 16, IsFrozen: true }, $"buddy sprite {bTheme}/{pose}");
+
 // Smart game ID / URL auto-formatter.
 Check(Roblox.ParseGameInput("4924922222") == new ParsedGameInput(4924922222, null), "parse plain Place ID");
 Check(Roblox.ParseGameInput(" 4,924,922,222 ") == new ParsedGameInput(4924922222, null), "parse formatted Place ID");
