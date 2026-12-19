@@ -43,6 +43,9 @@ tileAcc.Report("Left the game. Retrying in 24s", Kind.Warn);
 Check(tileAcc.TileLabel == "Retrying · 24s", "tile label shows retry countdown");
 tileAcc.Report("In game", Kind.Good);
 Check(tileAcc.TileLabel == "In game", "tile label falls back to Label");
+tileAcc.InGameSince = DateTime.UtcNow.AddMinutes(-135);
+tileAcc.MemoryBytes = 1536L * 1024 * 1024;
+Check(tileAcc.TelemetryText == "2h 15m · 1.5 GB", "telemetry formats uptime and RAM");
 Check(!Roblox.FocusClient([]), "focus client returns false with no pids");
 
 // Smart game ID / URL auto-formatter.
@@ -321,7 +324,7 @@ static void RunPreview(string outDir)
         Velopack.VelopackApp.Build().Run(); // the real app does this in Program.Main
         var app = new RoDock.App();
         app.InitializeComponent();
-        foreach (var mode in new[] { "full", "light", "simple", "games", "empty", "midnight", "themes", "add", "account", "discord", "tall" })
+        foreach (var mode in new[] { "full", "light", "simple", "games", "mini", "empty", "midnight", "themes", "add", "account", "discord", "tall" })
         {
             var simple = mode == "simple";
             var custom = new Theme("Custom", "#102A43", "#1B3B5A", "#0B1F33", "#FF7A59", "#FFFFFF");
@@ -336,6 +339,8 @@ static void RunPreview(string outDir)
                     new Account { Name = "Shedletsky", Cookie = "x", UserId = 261, PlaceId = 4924922222, PrivateServerLink = "https://www.roblox.com/games/4924922222/Brookhaven?privateServerLinkCode=123" },
                     new Account { Name = "Roblox", Cookie = "x", UserId = 1, PlaceId = 920587237 },
                     new Account { Name = "alt_four", Cookie = "x", UserId = 2 },
+                    new Account { Name = "alt_five", Cookie = "x", UserId = 3, PlaceId = 2753915549 },
+                    new Account { Name = "alt_six", Cookie = "x", UserId = 4, PlaceId = 4924922222, PrivateServerLink = "https://www.roblox.com/games/4924922222/Brookhaven?privateServerLinkCode=456" },
                 ]);
                 // A week of made-up history so the charts have something to draw.
                 var hist = new History(Path.Combine(dir, "history.json"));
@@ -351,16 +356,19 @@ static void RunPreview(string outDir)
             var a = w.Accounts;
             if (a.Count > 0)
             {
-                a[0].Running = true; a[0].Report("In game", Kind.Good);
-                a[1].Running = true; a[1].Report("Left the game. Retrying in 24s", Kind.Warn);
+                a[0].Running = true; a[0].InGameSince = DateTime.UtcNow.AddMinutes(-142); a[0].MemoryBytes = 1480L * 1024 * 1024; a[0].Report("In game", Kind.Good);
+                a[1].Running = true; a[1].MemoryBytes = 920L * 1024 * 1024; a[1].Report("Left the game. Retrying in 24s", Kind.Warn);
                 a[2].Running = true; a[2].Report("Joining...", Kind.Working);
                 a[3].Report("Set a Place ID first", Kind.Bad);
+                a[4].Running = true; a[4].InGameSince = DateTime.UtcNow.AddMinutes(-48); a[4].MemoryBytes = 1120L * 1024 * 1024; a[4].Report("In game", Kind.Good);
+                a[5].Report("Stopped", Kind.Idle);
             }
             if (mode == "games") w.GamesRadio.IsChecked = true;
+            if (mode == "mini") w.SetMiniMode(true);
             if (mode == "themes") w.ThemeToggle.IsChecked = true;
             if (mode == "add") w.AddPanel.Visibility = Visibility.Visible;
             if (mode == "discord") w.DiscordPanel.Visibility = Visibility.Visible;
-            if (mode == "account") w.HeroGear.IsChecked = true;
+            if (mode == "account") w.OpenAccountSettings(a[0]);
             if (mode == "tall") w.Height = 1500; // the whole dashboard, not just the first screen
             w.UpdateText.Text = "Update to 0.2.0";
             w.UpdateToast.Visibility = Visibility.Visible;
@@ -527,7 +535,7 @@ static void RunFpsProbe()
         var w = new MainWindow(store, Path.Combine(dir, "settings.json")) { Left = -5000, Top = 0, ShowInTaskbar = false, WindowStartupLocation = WindowStartupLocation.Manual };
         w.Show();
         Wait(4000);
-        foreach (var (name, el) in new (string, UIElement)[] { ("warm-up", w.Stats), ("whole dashboard", w.DashView), ("hero card", w.Hero), ("dock tiles", w.Cards), ("stat row", w.Stats), ("activity list", w.Feed) })
+        foreach (var (name, el) in new (string, UIElement)[] { ("warm-up", w.Stats), ("whole dashboard", w.DashView), ("dock tiles", w.Cards), ("stat row", w.Stats), ("activity list", w.Feed) })
         {
             var steps = new HashSet<double>();
             var clock = System.Diagnostics.Stopwatch.StartNew();

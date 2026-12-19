@@ -72,9 +72,12 @@ public class DiscordBot(Commands commands)
         if (e.PropertyName != nameof(Account.StatusKind)) return;
         switch (a.StatusKind)
         {
-            case Kind.Warn or Kind.Bad:
+            case Kind.Bad:
                 _hadProblem.Add(a);
-                _ = Notify($"{(a.StatusKind == Kind.Bad ? "🔴" : "🟡")} **{a.Name}**: {a.Status}");
+                _ = Notify($"🔴 **{a.Name}**: {a.Status}");
+                break;
+            case Kind.Warn when _hadProblem.Add(a): // alert once per outage, not on every retry cycle
+                _ = Notify($"🟡 **{a.Name}**: {a.Status}");
                 break;
             case Kind.Good when _hadProblem.Remove(a):
                 _ = Notify($"🟢 **{a.Name}** is back in game.");

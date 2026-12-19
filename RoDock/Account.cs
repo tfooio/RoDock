@@ -25,6 +25,9 @@ public class Account : INotifyPropertyChanged
     Kind _kind;
     string? _avatar, _gameName, _gameIcon, _gameThumb;
     bool _selected;
+    DateTime? _inGameSince;
+    long _memoryBytes;
+    int _sessionDrops;
 
     public string Name { get => _name; set => Set(ref _name, value); }
     public string Cookie { get => _cookie; set => Set(ref _cookie, value); }
@@ -101,6 +104,51 @@ public class Account : INotifyPropertyChanged
     [JsonIgnore] public string? GameIcon { get => _gameIcon; set => Set(ref _gameIcon, value); }
     [JsonIgnore] public string? GameThumb { get => _gameThumb; set => Set(ref _gameThumb, value); }
     [JsonIgnore] public bool Selected { get => _selected; set => Set(ref _selected, value); }
+
+    [JsonIgnore]
+    public DateTime? InGameSince
+    {
+        get => _inGameSince;
+        set { if (_inGameSince == value) return; _inGameSince = value; NotifyTelemetry(); }
+    }
+
+    [JsonIgnore]
+    public long MemoryBytes
+    {
+        get => _memoryBytes;
+        set { if (_memoryBytes == value) return; _memoryBytes = value; NotifyTelemetry(); }
+    }
+
+    [JsonIgnore]
+    public int SessionDrops
+    {
+        get => _sessionDrops;
+        set { if (_sessionDrops == value) return; _sessionDrops = value; NotifyTelemetry(); }
+    }
+
+    /// Compact live telemetry shown on running cards (e.g. "2h 14m · 1.4 GB").
+    [JsonIgnore]
+    public string TelemetryText
+    {
+        get
+        {
+            var parts = new List<string>(2);
+            if (_inGameSince is { } since)
+            {
+                var d = DateTime.UtcNow - since;
+                if (d.TotalHours >= 1) parts.Add($"{(int)d.TotalHours}h {d.Minutes}m");
+                else parts.Add($"{Math.Max(1, (int)d.TotalMinutes)}m");
+            }
+            if (_memoryBytes > 0)
+            {
+                var mb = _memoryBytes / (1024.0 * 1024.0);
+                parts.Add(mb >= 1024 ? $"{mb / 1024.0:0.0} GB" : $"{mb:0} MB");
+            }
+            return string.Join(" · ", parts);
+        }
+    }
+
+    public void NotifyTelemetry() => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(TelemetryText)));
 
     /// Roblox client processes we started for this account (not saved).
     [JsonIgnore] public int[] Pids = [];

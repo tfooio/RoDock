@@ -24,7 +24,9 @@
                 </Rectangle.Fill>
             </Rectangle>
             <Canvas IsHitTestVisible="False">
-                <Ellipse x:Name="SvThumb" Width="18" Height="18" Stroke="White" StrokeThickness="2.5" />
+                <Ellipse x:Name="SvThumb" Width="18" Height="18" Stroke="White" StrokeThickness="2.5">
+                    <Ellipse.Effect><DropShadowEffect BlurRadius="4" ShadowDepth="0" Opacity="0.85" Color="Black" /></Ellipse.Effect>
+                </Ellipse>
             </Canvas>
         </Grid>
 
@@ -44,7 +46,9 @@
                 </Rectangle.Fill>
             </Rectangle>
             <Canvas IsHitTestVisible="False">
-                <Ellipse x:Name="HueThumb" Width="18" Height="18" Stroke="White" StrokeThickness="2.5" />
+                <Ellipse x:Name="HueThumb" Width="18" Height="18" Stroke="White" StrokeThickness="2.5">
+                    <Ellipse.Effect><DropShadowEffect BlurRadius="4" ShadowDepth="0" Opacity="0.85" Color="Black" /></Ellipse.Effect>
+                </Ellipse>
             </Canvas>
         </Grid>
 

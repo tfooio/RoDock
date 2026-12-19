@@ -100,7 +100,11 @@ public static class Roblox
 
     public static async Task<bool> IsOnline()
     {
-        try { using var _ = await Http.GetAsync("https://www.roblox.com", HttpCompletionOption.ResponseHeadersRead); return true; }
+        try
+        {
+            using var res = await Http.GetAsync("https://www.roblox.com", HttpCompletionOption.ResponseHeadersRead);
+            return res.IsSuccessStatusCode || (int)res.StatusCode is >= 300 and < 400;
+        }
         catch (HttpRequestException) { return false; }
         catch (TaskCanceledException) { return false; }
     }
@@ -112,6 +116,10 @@ public static class Roblox
             throw new InvalidOperationException($"Roblox gave no login ticket (HTTP {(int)res.StatusCode}).");
         return ticket.First();
     }
+
+    /// Removes Private Use Area / replacement characters that render as missing-glyph tofu boxes in Roblox game titles.
+    public static string CleanGameName(string name) =>
+        Regex.Replace(name, @"[\uE000-\uF8FF\uFFFD\u200B-\u200D\uFE0E\uFE0F]", "").Trim();
 
     /// Extracts a Place ID and/or private server link from a raw ID, Roblox game URL, or share link.
     public static ParsedGameInput ParseGameInput(string? raw)
@@ -369,7 +377,7 @@ public static class Roblox
         var ids = new List<int>();
         foreach (var p in Process.GetProcessesByName("RobloxPlayerBeta"))
             using (p)
-                try { if (!before.Contains(p.Id) && DateTime.Now - p.StartTime > StubLifetime) ids.Add(p.Id); }
+                try { if (!before.Contains(p.Id) && DateTime.UtcNow - p.StartTime.ToUniversalTime() > StubLifetime) ids.Add(p.Id); }
                 catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { } // exited meanwhile
         return [.. ids];
     }
@@ -402,7 +410,7 @@ public static class Roblox
 
         var before = RobloxPids();
         var existing = before.Select(pid => (Pid: pid, Log: ClientLog.For(pid))).Where(x => x.Log is not null).ToList();
-        foreach (var x in existing) x.Log!.Poll(); // skip what they logged before this launch
+        foreach (var x in existing) x.Log!.SeekToEnd(); // skip prior lines in O(1) without reading hundreds of MB
         if (await WantedPlayerExe() is { } exe)
         {
             var psi = new ProcessStartInfo(exe);
@@ -530,7 +538,7 @@ public static class Roblox
                     if (!c.TryGetProperty("rootPlaceId", out var rp) || !c.TryGetProperty("universeId", out var uv)) continue;
                     var placeId = rp.GetInt64();
                     var uniId = uv.GetInt64();
-                    var name = c.TryGetProperty("name", out var n) ? n.GetString() ?? "" : "";
+                    var name = c.TryGetProperty("name", out var n) ? CleanGameName(n.GetString() ?? "") : "";
                     var playing = c.TryGetProperty("playerCount", out var p) ? p.GetInt32() : 0;
                     if (placeId > 0 && name.Length > 0 && raw.All(x => x.PlaceId != placeId))
                         raw.Add((placeId, uniId, name, playing, LikePct(c)));
@@ -563,7 +571,7 @@ public static class Roblox
                     if (!g.TryGetProperty("rootPlaceId", out var rp) || !g.TryGetProperty("universeId", out var uv)) continue;
                     var placeId = rp.GetInt64();
                     var uniId = uv.GetInt64();
-                    var name = g.TryGetProperty("name", out var n) ? n.GetString() ?? "" : "";
+                    var name = g.TryGetProperty("name", out var n) ? CleanGameName(n.GetString() ?? "") : "";
                     var playing = g.TryGetProperty("playerCount", out var p) ? p.GetInt32() : 0;
                     if (placeId > 0 && name.Length > 0 && list.All(x => x.Item1 != placeId))
                         list.Add((placeId, uniId, name, playing, LikePct(g)));
@@ -588,7 +596,7 @@ public static class Roblox
             using var u = JsonDocument.Parse(await Http.GetStringAsync($"https://apis.roblox.com/universes/v1/places/{placeId}/universe"));
             var universe = u.RootElement.GetProperty("universeId").GetInt64();
             using var g = JsonDocument.Parse(await Http.GetStringAsync($"https://games.roblox.com/v1/games?universeIds={universe}"));
-            var name = g.RootElement.GetProperty("data")[0].GetProperty("name").GetString()!;
+            var name = CleanGameName(g.RootElement.GetProperty("data")[0].GetProperty("name").GetString()!);
             var icon = await ImageUrl($"https://thumbnails.roblox.com/v1/games/icons?universeIds={universe}&returnPolicy=PlaceHolder&size=150x150&format=Png&isCircular=false");
             return Games[placeId] = (name, icon, await GameThumb(universe));
         }

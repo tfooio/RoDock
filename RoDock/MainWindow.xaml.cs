@@ -46,6 +46,11 @@ public partial class MainWindow : Window
     double[] _hourly = [];
     bool _gamesLoaded;
     int _gameReqId;
+    bool _mini;
+    double _savedWidth = 1280, _savedHeight = 860;
+    Account? _confirmRemove;
+    readonly System.Windows.Threading.DispatcherTimer _toastTimer = new() { Interval = TimeSpan.FromSeconds(5) };
+    System.Windows.Forms.NotifyIcon? _tray;
 
     public ObservableCollection<Account> Accounts => _accounts;
 
@@ -76,11 +81,12 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             // Move the unreadable file aside so the next save can't destroy it.
-            Message.Text = $"Could not read saved accounts (kept as .bak): {ex.Message}";
+            ShowToast($"Could not read saved accounts (kept as .bak): {ex.Message}");
             if (File.Exists(_store.FilePath)) File.Move(_store.FilePath, _store.FilePath + ".bak", true);
         }
-        Cards.ItemsSource = SimpleView.ItemsSource = DockList.ItemsSource = _accounts;
+        Cards.ItemsSource = SimpleView.ItemsSource = DockList.ItemsSource = MiniList.ItemsSource = _accounts;
         Feed.ItemsSource = _feed;
+        _toastTimer.Tick += (_, _) => { _toastTimer.Stop(); ToastBar.Visibility = Visibility.Collapsed; };
         _accounts.CollectionChanged += (_, _) => OnAccountsChanged();
         _feed.CollectionChanged += (_, _) => FeedEmpty.Visibility = _feed.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
 
@@ -98,7 +104,7 @@ public partial class MainWindow : Window
         _ready = true;
         RoDock.Animations.State.PropertyChanged += (_, _) => SaveSettings();
         try { if (Vault.Read<DiscordConfig>(_discordPath) is { } cfg) _ = ConnectDiscord(cfg); }
-        catch (Exception ex) { Message.Text = $"Could not read Discord settings: {ex.Message}"; }
+        catch (Exception ex) { ShowToast($"Could not read Discord settings: {ex.Message}"); }
         if (s.Multi) ApplyMulti();
         OnAccountsChanged();
 
@@ -114,9 +120,11 @@ public partial class MainWindow : Window
         {
             _minute.Stop();
             _updateTimer.Stop();
+            _toastTimer.Stop();
             _history.Save();
             _ = _bot.Disconnect();
             Roblox.SetMultiInstance(false);
+            if (_tray is not null) { _tray.Visible = false; _tray.Dispose(); _tray = null; }
         };
 
         if (s.Resume is { Length: > 0 })
@@ -130,17 +138,119 @@ public partial class MainWindow : Window
         _ = CheckUpdate(); // also at every launch
     }
 
+    void ShowToast(string text)
+    {
+        Message.Text = text;
+        ToastBar.Visibility = string.IsNullOrWhiteSpace(text) ? Visibility.Collapsed : Visibility.Visible;
+        _toastTimer.Stop();
+        if (!string.IsNullOrWhiteSpace(text)) _toastTimer.Start();
+    }
+
+    void DismissToast_Click(object s, MouseButtonEventArgs e)
+    {
+        _toastTimer.Stop();
+        ToastBar.Visibility = Visibility.Collapsed;
+    }
+
+    // ---- mini widget & system tray ----
+
+    internal void SetMiniMode(bool on)
+    {
+        if (_mini == on) return;
+        _mini = on;
+        if (on)
+        {
+            CloseSheets();
+            if (WindowState == WindowState.Maximized) WindowState = WindowState.Normal;
+            _savedWidth = Width;
+            _savedHeight = Height;
+            AppContent.Visibility = Visibility.Collapsed;
+            MiniView.Visibility = Visibility.Visible;
+            MinWidth = 320;
+            MinHeight = 220;
+            Width = 340;
+            Height = Math.Clamp(156 + _accounts.Count * 54, 240, 480);
+            Topmost = true;
+        }
+        else
+        {
+            Topmost = false;
+            MiniView.Visibility = Visibility.Collapsed;
+            AppContent.Visibility = Visibility.Visible;
+            MinWidth = 1100;
+            MinHeight = 700;
+            Width = Math.Max(1100, _savedWidth);
+            Height = Math.Max(700, _savedHeight);
+        }
+    }
+
+    void ToggleMini_Click(object s, RoutedEventArgs e) => SetMiniMode(!_mini);
+
+    void EnsureTray()
+    {
+        if (_tray is not null) return;
+        var iconPath = Path.Combine(AppContext.BaseDirectory, "RoDock.ico");
+        System.Drawing.Icon? icon = null;
+        try { icon = File.Exists(iconPath) ? new System.Drawing.Icon(iconPath) : System.Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath!); } catch { }
+        var menu = new System.Windows.Forms.ContextMenuStrip();
+        menu.Items.Add("Show RoDock", null, (_, _) => Dispatcher.Invoke(RestoreFromTray));
+        menu.Items.Add("Mini widget", null, (_, _) => Dispatcher.Invoke(() => { RestoreFromTray(); SetMiniMode(true); }));
+        menu.Items.Add(new System.Windows.Forms.ToolStripSeparator());
+        menu.Items.Add("Start all", null, (_, _) => Dispatcher.Invoke(() => { foreach (var a in _accounts) _supervisor.Start(a); }));
+        menu.Items.Add("Stop all", null, (_, _) => Dispatcher.Invoke(() => { foreach (var a in _accounts) _supervisor.Stop(a); }));
+        menu.Items.Add(new System.Windows.Forms.ToolStripSeparator());
+        menu.Items.Add("Quit", null, (_, _) => Dispatcher.Invoke(Close));
+        _tray = new System.Windows.Forms.NotifyIcon
+        {
+            Icon = icon ?? System.Drawing.SystemIcons.Application,
+            Text = "RoDock",
+            ContextMenuStrip = menu,
+            Visible = false,
+        };
+        _tray.MouseClick += (_, e) => { if (e.Button == System.Windows.Forms.MouseButtons.Left) Dispatcher.Invoke(RestoreFromTray); };
+    }
+
+    void HideToTray_Click(object s, RoutedEventArgs e)
+    {
+        EnsureTray();
+        if (_tray is not null)
+        {
+            var inGame = _accounts.Count(a => a.StatusKind == Kind.Good);
+            _tray.Text = $"RoDock — {inGame} of {_accounts.Count} in game";
+            _tray.Visible = true;
+        }
+        Hide();
+    }
+
+    void RestoreFromTray()
+    {
+        Show();
+        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+        Activate();
+        if (_tray is not null) _tray.Visible = false;
+    }
+
     // ---- sheets ----
 
-    UIElement[] Sheet => [ThemePanel, AddPanel, DiscordPanel, RobloxSettingsPanel, HeroSettings];
+    static readonly System.Windows.Media.Effects.BlurEffect SheetBlur = CreateSheetBlur();
+    static System.Windows.Media.Effects.BlurEffect CreateSheetBlur()
+    {
+        var b = new System.Windows.Media.Effects.BlurEffect { Radius = 14, KernelType = System.Windows.Media.Effects.KernelType.Gaussian };
+        b.Freeze();
+        return b;
+    }
+
+    UIElement[] Sheet => [ThemePanel, AddPanel, DiscordPanel, RobloxSettingsPanel, AccountSettingsPanel];
 
     bool AnySheet => Sheet.Any(p => p.Visibility == Visibility.Visible);
 
     void SyncScrim()
     {
-        if (AnySheet == (Scrim.Visibility == Visibility.Visible)) return;
-        Scrim.Visibility = AnySheet ? Visibility.Visible : Visibility.Collapsed;
-        if (AnySheet) RoDock.Animations.Enter(Scrim, rise: 0);
+        var any = AnySheet;
+        if (any == (Scrim.Visibility == Visibility.Visible)) return;
+        Scrim.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
+        AppContent.Effect = any ? SheetBlur : null;
+        if (any) RoDock.Animations.Enter(Scrim, rise: 0);
     }
 
     void CloseSheets()
@@ -148,8 +258,15 @@ public partial class MainWindow : Window
         // Commit any in-progress text edit (e.g. Place ID / private server link) before closing via Esc or Done.
         if (Keyboard.FocusedElement is System.Windows.Controls.TextBox tb)
             tb.GetBindingExpression(System.Windows.Controls.TextBox.TextProperty)?.UpdateSource();
-        AddPanel.Visibility = DiscordPanel.Visibility = RobloxSettingsPanel.Visibility = Visibility.Collapsed;
-        ThemeToggle.IsChecked = HeroGear.IsChecked = false; // these two panels follow their buttons
+        AddPanel.Visibility = DiscordPanel.Visibility = RobloxSettingsPanel.Visibility = AccountSettingsPanel.Visibility = Visibility.Collapsed;
+        ThemeToggle.IsChecked = false; // ThemePanel follows its button
+        ResetRemoveConfirm();
+    }
+
+    void ResetRemoveConfirm()
+    {
+        _confirmRemove = null;
+        RemoveAccountBtn.Content = "Remove account";
     }
 
     void Sheet_Done(object s, RoutedEventArgs e) => CloseSheets();
@@ -206,7 +323,7 @@ public partial class MainWindow : Window
         {
             UpdateToast.IsEnabled = true;
             UpdateText.Text = "Update failed";
-            Message.Text = $"Update failed: {ex.Message}";
+            ShowToast($"Update failed: {ex.Message}");
         }
     }
 
@@ -243,7 +360,7 @@ public partial class MainWindow : Window
     async Task ResolveShare(Account a, string shareCode)
     {
         try { a.PlaceId = (await Roblox.ResolveShareLink(a.Cookie, shareCode)).PlaceId; }
-        catch (Exception ex) { Message.Text = ex.Message; }
+        catch (Exception ex) { ShowToast(ex.Message); }
     }
 
     static async Task LoadAvatar(Account a) => a.AvatarUrl = a.UserId > 0 ? await Roblox.AvatarUrl(a.UserId) : null;
@@ -268,9 +385,21 @@ public partial class MainWindow : Window
     {
         foreach (var x in _accounts) x.Selected = x == a;
         _selected = a;
-        Hero.DataContext = a;
-        HeroGear.IsChecked = false;
         GameTargetText.Text = a is not null ? $"Assigning to {a.Name}" : "Add an account to assign games";
+    }
+
+    internal void OpenAccountSettings(Account a)
+    {
+        Select(a);
+        ResetRemoveConfirm();
+        AccountSettingsPanel.DataContext = a;
+        AccountSettingsPanel.Visibility = Visibility.Visible;
+    }
+
+    void OpenAccountSettings_Click(object s, RoutedEventArgs e)
+    {
+        OpenAccountSettings(Of(s));
+        e.Handled = true;
     }
 
     void Select_Click(object s, MouseButtonEventArgs e) => Select(Of(s));
@@ -278,10 +407,15 @@ public partial class MainWindow : Window
     void RefreshSubtitle()
     {
         var inGame = _accounts.Count(a => a.StatusKind == Kind.Good);
+        var running = _accounts.Count(a => a.Running);
+        var stopped = _accounts.Count - running;
         GreetRun.Text = GamesRadio.IsChecked == true ? "Games" : ListRadio.IsChecked == true ? "Accounts" : "Dashboard";
         CountRun.Text = _accounts.Count == 0 ? "" : $"{inGame} of {_accounts.Count} in game";
         DockCount.Text = $"{_accounts.Count} account{(_accounts.Count == 1 ? "" : "s")}";
         LineNote.Text = $"Now {inGame} of {_accounts.Count}";
+        MiniCount.Text = _accounts.Count == 0 ? "No accounts" : $"{inGame} of {_accounts.Count} in game";
+        if (_tray is { Visible: true }) _tray.Text = $"RoDock — {inGame} of {_accounts.Count} in game";
+        StatLive.DataContext = new StatVm("In game now", $"{inGame} / {_accounts.Count}", stopped == 0 && _accounts.Count > 0 ? "All running" : $"{stopped} stopped");
     }
 
     // ---- themes ----
@@ -405,17 +539,18 @@ public partial class MainWindow : Window
         Ranks.ItemsSource = minutes.Select((kv, i) => new Rank(_accounts.First(a => a.UserId == kv.Key).Name, $"{kv.Value / 60.0:0.#} h", (double)kv.Value / minutes[0].Value, i == 0 ? accent : neutral)).ToList();
         RankTotal.Text = $"{total / 60.0:0.#} h, 7 days";
 
-        // Two numbers. "In game now" is already in the title and the tiles, and the total time online sits in the ranked list.
+        // Top KPI strip numbers.
         var rejoins = _history.RejoinsPerDay(7).Sum(d => d.Rejoins);
-        StatUptime.DataContext = new StatVm("In game, 24 hours", $"{Math.Round(100 * hourly.Average() / max)}%", "Average across accounts");
-        StatRejoins.DataContext = new StatVm("Rejoins, 7 days", rejoins.ToString(), $"{rejoins / 7.0:0.#} a day");
+        StatUptime.DataContext = new StatVm("Uptime, 24h", $"{Math.Round(100 * hourly.Average() / max)}%", "Average across accounts");
+        StatRejoins.DataContext = new StatVm("Rejoins, 7d", rejoins.ToString(), $"{rejoins / 7.0:0.#} a day");
+        StatHours.DataContext = new StatVm("Time online, 7d", $"{total / 60.0:0.#} h", $"Across {_accounts.Count} account{(_accounts.Count == 1 ? "" : "s")}");
     }
 
     void Login_Click(object s, RoutedEventArgs e)
     {
         var login = new LoginWindow { Owner = this };
         if (login.ShowDialog() == true) _ = AddCookie(login.Cookie!);
-        else if (login.Error != null) Message.Text = login.Error;
+        else if (login.Error != null) ShowToast(login.Error);
     }
 
     void Add_Click(object s, RoutedEventArgs e)
@@ -424,13 +559,22 @@ public partial class MainWindow : Window
         if (cookie.Length > 0) _ = AddCookie(cookie);
     }
 
+    void CookieBox_KeyDown(object s, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter) return;
+        Add_Click(s, e);
+        e.Handled = true;
+    }
+
     async Task AddCookie(string cookie)
     {
         if (cookie.Length > 4096 || cookie.Any(c => char.IsWhiteSpace(c) || char.IsControl(c)))
         {
-            Message.Text = "That doesn't look like a .ROBLOSECURITY cookie (it is one line, with no spaces).";
+            ShowToast("That doesn't look like a .ROBLOSECURITY cookie (it is one line, with no spaces).");
             return;
         }
+        AddCookieBtn.IsEnabled = false;
+        AddCookieBtn.Content = "Checking cookie...";
         try
         {
             var (id, name) = await Roblox.GetUser(cookie);
@@ -439,15 +583,26 @@ public partial class MainWindow : Window
             _store.Save(_accounts);
             CookieBox.Clear();
             AddPanel.Visibility = Visibility.Collapsed;
-            Message.Text = $"Added {name}.";
+            ShowToast($"Added {name}.");
         }
-        catch (Exception ex) { Message.Text = $"Add failed (bad or expired cookie?): {ex.Message}"; }
+        catch (Exception ex) { ShowToast($"Add failed (bad or expired cookie?): {ex.Message}"); }
+        finally
+        {
+            AddCookieBtn.IsEnabled = true;
+            AddCookieBtn.Content = "Add";
+        }
     }
 
     void ToggleAdd_Click(object s, RoutedEventArgs e) =>
         AddPanel.Visibility = AddPanel.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
 
-    void Remove(Account a) { _supervisor.Stop(a); _accounts.Remove(a); _store.Save(_accounts); }
+    void Remove(Account a)
+    {
+        _supervisor.Stop(a);
+        _accounts.Remove(a);
+        _store.Save(_accounts);
+        if (AccountSettingsPanel.DataContext == a) AccountSettingsPanel.Visibility = Visibility.Collapsed;
+    }
 
     // ---- buttons ----
 
@@ -457,14 +612,25 @@ public partial class MainWindow : Window
     async void Rejoin_Click(object s, RoutedEventArgs e)
     {
         try { var a = Of(s); await _supervisor.Stop(a); _supervisor.Start(a); }
-        catch (Exception ex) { Message.Text = $"Rejoin failed: {ex.Message}"; }
+        catch (Exception ex) { ShowToast($"Rejoin failed: {ex.Message}"); }
     }
     void Focus_Click(object s, RoutedEventArgs e)
     {
         var a = Of(s);
-        if (!Roblox.FocusClient(a.Pids)) Message.Text = $"No Roblox window found for {a.Name}.";
+        if (!Roblox.FocusClient(a.Pids)) ShowToast($"No Roblox window found for {a.Name}.");
     }
-    void Remove_Click(object s, RoutedEventArgs e) => Remove(Of(s));
+    void Remove_Click(object s, RoutedEventArgs e)
+    {
+        var a = Of(s);
+        if (_confirmRemove != a)
+        {
+            _confirmRemove = a;
+            RemoveAccountBtn.Content = "Click again to confirm removal";
+            return;
+        }
+        ResetRemoveConfirm();
+        Remove(a);
+    }
 
     void StartAll_Click(object s, RoutedEventArgs e) { foreach (var a in _accounts) _supervisor.Start(a); }
     void StopAll_Click(object s, RoutedEventArgs e) { foreach (var a in _accounts) _supervisor.Stop(a); }
@@ -489,15 +655,15 @@ public partial class MainWindow : Window
 
     void SaveRobloxSettings_Click(object s, RoutedEventArgs e)
     {
-        try { RobloxSettings.Default.SaveCurrent(); Message.Text = "Saved. These Roblox settings are put back before every launch."; }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Message.Text = ex.Message; }
+        try { RobloxSettings.Default.SaveCurrent(); ShowToast("Saved. These Roblox settings are put back before every launch."); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { ShowToast(ex.Message); }
         ShowRobloxSettingsState();
     }
 
     void ClearRobloxSettings_Click(object s, RoutedEventArgs e)
     {
-        try { RobloxSettings.Default.Clear(); Message.Text = "Stopped. Roblox uses its own settings again."; }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Message.Text = ex.Message; }
+        try { RobloxSettings.Default.Clear(); ShowToast("Stopped. Roblox uses its own settings again."); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { ShowToast(ex.Message); }
         ShowRobloxSettingsState();
     }
 
@@ -524,9 +690,9 @@ public partial class MainWindow : Window
         {
             Roblox.SetPinnedVersion(opt.Version);
             RefreshVersionsUi();
-            Message.Text = opt.Version is null ? "Following the latest Roblox build." : $"Pinned Roblox to {opt.Version}.";
+            ShowToast(opt.Version is null ? "Following the latest Roblox build." : $"Pinned Roblox to {opt.Version}.");
         }
-        catch (Exception ex) { Message.Text = ex.Message; }
+        catch (Exception ex) { ShowToast(ex.Message); }
     }
 
     async void ArchiveVersion_Click(object s, RoutedEventArgs e)
@@ -538,16 +704,16 @@ public partial class MainWindow : Window
             if (Roblox.IsArchived(pin))
             {
                 Roblox.DeleteArchivedVersion(pin);
-                Message.Text = $"Removed protected copy of {pin}.";
+                ShowToast($"Removed protected copy of {pin}.");
             }
             else
             {
                 ArchiveVersionBtn.Content = $"Protecting {pin}...";
                 await Roblox.ArchiveVersion(pin);
-                Message.Text = $"Protected {pin} — browser updates can no longer wipe it.";
+                ShowToast($"Protected {pin} — browser updates can no longer wipe it.");
             }
         }
-        catch (Exception ex) { Message.Text = $"Could not update protected copy: {ex.Message}"; }
+        catch (Exception ex) { ShowToast($"Could not update protected copy: {ex.Message}"); }
         RefreshVersionsUi();
     }
 
@@ -556,7 +722,7 @@ public partial class MainWindow : Window
     void OpenVersionsFolder_Click(object s, RoutedEventArgs e)
     {
         try { Roblox.OpenVersionsFolder(); }
-        catch (Exception ex) { Message.Text = ex.Message; }
+        catch (Exception ex) { ShowToast(ex.Message); }
     }
 
     // ---- discord ----
@@ -572,10 +738,13 @@ public partial class MainWindow : Window
     {
         var token = TokenBox.Password.Trim();
         if (token.Length == 0) token = _discord?.Token ?? "";
-        if (token.Length == 0) { Message.Text = "Paste the bot token first."; return; }
-        if (!ulong.TryParse(UserIdBox.Text.Trim(), out var user)) { Message.Text = "Your Discord user ID must be a number."; return; }
+        if (token.Length == 0) { ShowToast("Paste the bot token first."); return; }
+        if (!ulong.TryParse(UserIdBox.Text.Trim(), out var user)) { ShowToast("Your Discord user ID must be a number."); return; }
         ulong.TryParse(ChannelIdBox.Text.Trim(), out var channel);
-        await ConnectDiscord(new DiscordConfig(token, user, channel));
+        SaveDiscordBtn.IsEnabled = false;
+        SaveDiscordBtn.Content = "Connecting...";
+        try { await ConnectDiscord(new DiscordConfig(token, user, channel)); }
+        finally { SaveDiscordBtn.IsEnabled = true; SaveDiscordBtn.Content = "Save & connect"; }
     }
 
     void UpdateDiscordUi(bool connected)
@@ -593,9 +762,9 @@ public partial class MainWindow : Window
             if (File.Exists(_discordPath)) File.Delete(_discordPath);
             UpdateDiscordUi(false);
             DiscordPanel.Visibility = Visibility.Collapsed;
-            Message.Text = "Discord bot disconnected.";
+            ShowToast("Discord bot disconnected.");
         }
-        catch (Exception ex) { Message.Text = $"Could not disconnect Discord: {ex.Message}"; }
+        catch (Exception ex) { ShowToast($"Could not disconnect Discord: {ex.Message}"); }
     }
 
     async Task ConnectDiscord(DiscordConfig cfg)
@@ -608,9 +777,9 @@ public partial class MainWindow : Window
             UpdateDiscordUi(true);
             TokenBox.Clear();
             DiscordPanel.Visibility = Visibility.Collapsed;
-            Message.Text = "Discord bot started.";
+            ShowToast("Discord bot started.");
         }
-        catch (Exception ex) { Message.Text = $"Discord failed (wrong token?): {ex.Message}"; }
+        catch (Exception ex) { ShowToast($"Discord failed (wrong token?): {ex.Message}"); }
     }
 
     // ---- game browser ----
@@ -684,17 +853,22 @@ public partial class MainWindow : Window
     {
         var game = (GameEntry)((FrameworkElement)s).DataContext;
         var target = _selected ?? _accounts.FirstOrDefault();
-        if (target is null) { Message.Text = "Add an account first, then pick a game."; return; }
+        if (target is null) { ShowToast("Add an account first, then pick a game."); return; }
+        target.PrivateServerLink = "";
         target.PlaceId = game.PlaceId;
-        Message.Text = $"Set {game.Name} ({game.PlaceId}) for {target.Name}.";
+        ShowToast($"Set {game.Name} ({game.PlaceId}) for {target.Name}.");
     }
 
     void PickGameAll_Click(object s, RoutedEventArgs e)
     {
         var game = (GameEntry)((FrameworkElement)s).DataContext;
-        if (_accounts.Count == 0) { Message.Text = "Add an account first, then pick a game."; return; }
-        foreach (var a in _accounts) a.PlaceId = game.PlaceId;
-        Message.Text = $"Set {game.Name} ({game.PlaceId}) for all {_accounts.Count} account(s).";
+        if (_accounts.Count == 0) { ShowToast("Add an account first, then pick a game."); return; }
+        foreach (var a in _accounts)
+        {
+            a.PrivateServerLink = "";
+            a.PlaceId = game.PlaceId;
+        }
+        ShowToast($"Set {game.Name} ({game.PlaceId}) for all {_accounts.Count} account(s).");
     }
 
     // ---- settings ----
@@ -741,7 +915,7 @@ public partial class MainWindow : Window
             _revertingMulti = true;
             MultiBox.IsChecked = false;
             _revertingMulti = false;
-            Message.Text = ex.Message;
+            ShowToast(ex.Message);
         }
     }
 

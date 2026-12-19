@@ -76,7 +76,7 @@ public static class Themes
         Set("Good", light ? Color.FromRgb(0x34, 0xC7, 0x59) : Color.FromRgb(0x30, 0xD1, 0x58));
         Set("Warn", light ? Color.FromRgb(0xFF, 0x95, 0x00) : Color.FromRgb(0xFF, 0x9F, 0x0A));
         Set("Bad", light ? Color.FromRgb(0xFF, 0x3B, 0x30) : Color.FromRgb(0xFF, 0x45, 0x3A));
-        Set("Scrim", Alpha(ink, 0.82));
+        Set("Scrim", Alpha(Colors.Black, light ? 0.28 : 0.52));
         Set("Raised", Mix(card, text, 0.07));
         Set("Neutral", Mix(card, text, 0.22));
         Set("CardHi", Mix(card, text, 0.12));
@@ -85,5 +85,50 @@ public static class Themes
         Set("TextSoft", Alpha(text, 0.16)); Set("TextEdge", Alpha(text, 0.35)); Set("TextFaint", Alpha(text, 0.10)); Set("Line", Alpha(text, 0.14));
         Set("AccentSoft", Alpha(accent, 0.18)); Set("AccentFill", Alpha(accent, 0.20));
         Set("DeepDim", Alpha(deep, 0.65)); Set("DeepOverlay", Alpha(deep, 0.95));
+
+        // iOS Liquid Glass surfaces: translucent fills, specular rim borders, subtle top sheen, and theme-reactive ambient glows.
+        // Light mode uses subtle dark hairlines and slightly tinted pills so controls never wash out on white cards.
+        Set("CardGlass", Alpha(card, light ? 0.86 : 0.68));
+        Set("DeepGlass", Alpha(deep, light ? 0.84 : 0.74));
+        Set("SheetGlass", Alpha(light ? card : Mix(card, text, 0.04), light ? 0.92 : 0.86));
+        Set("PillGlass", light ? Alpha(Mix(card, Colors.Black, 0.06), 0.92) : Alpha(Mix(card, text, 0.12), 0.58));
+
+        var glowA = new RadialGradientBrush(Alpha(accent, light ? 0.12 : 0.22), Colors.Transparent);
+        glowA.Freeze();
+        r["AmbientGlowA"] = glowA;
+
+        var glowB = new RadialGradientBrush(Alpha(Mix(accent, light ? Color.FromRgb(0xAF, 0x52, 0xDE) : Color.FromRgb(0x5E, 0x5C, 0xE6), 0.55), light ? 0.09 : 0.16), Colors.Transparent);
+        glowB.Freeze();
+        r["AmbientGlowB"] = glowB;
+
+        var rim = light
+            ? new LinearGradientBrush(
+                new GradientStopCollection
+                {
+                    new(Alpha(Colors.Black, 0.10), 0.0),
+                    new(Alpha(Colors.Black, 0.05), 0.5),
+                    new(Alpha(Colors.Black, 0.12), 1.0),
+                },
+                new Point(0, 0), new Point(1, 1))
+            : new LinearGradientBrush(
+                new GradientStopCollection
+                {
+                    new(Alpha(Colors.White, 0.24), 0.0),
+                    new(Alpha(Colors.White, 0.06), 0.45),
+                    new(Alpha(Colors.White, 0.13), 1.0),
+                },
+                new Point(0, 0), new Point(1, 1));
+        rim.Freeze();
+        r["GlassRim"] = rim;
+
+        var sheen = new LinearGradientBrush(
+            new GradientStopCollection
+            {
+                new(Alpha(Colors.White, light ? 0.18 : 0.08), 0.0),
+                new(Alpha(Colors.White, 0.0), 0.34),
+            },
+            new Point(0, 0), new Point(0, 1));
+        sheen.Freeze();
+        r["GlassSheen"] = sheen;
     }
 }

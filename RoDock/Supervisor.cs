@@ -21,6 +21,7 @@ public class Supervisor
         if (_running.ContainsKey(a)) return;
         var cts = _running[a] = new CancellationTokenSource();
         a.Running = true;
+        a.Report("Queued...", Kind.Working);
         _ = Run(a, cts.Token);
     }
 
@@ -31,6 +32,8 @@ public class Supervisor
         cts.Cancel();
         cts.Dispose();
         a.Running = false;
+        a.InGameSince = null;
+        a.MemoryBytes = 0;
         a.Report("Stopped", Kind.Idle);
         return CloseClients(a);
     }
@@ -39,6 +42,8 @@ public class Supervisor
     {
         if (_running.Remove(a, out var cts)) cts.Dispose();
         a.Running = false;
+        a.InGameSince = null;
+        a.MemoryBytes = 0;
         a.Report(text, kind);
     }
 
@@ -59,7 +64,12 @@ public class Supervisor
                     else
                     {
                         var upSince = DateTime.UtcNow;
+                        a.InGameSince = upSince;
+                        a.MemoryBytes = ClientMemory(a.Pids);
                         failure = await Watch(a, ct);
+                        a.InGameSince = null;
+                        a.MemoryBytes = 0;
+                        a.SessionDrops++;
                         if (DateTime.UtcNow - upSince > StableAfter) failures = 0;
                     }
                 }
@@ -95,7 +105,8 @@ public class Supervisor
             var (pids, log) = await Roblox.Launch(a.Cookie, a.PlaceId ?? 0, a.PrivateServerLink, a.UserId, ct);
             a.Pids = pids;
             a.Trace($"client pids {string.Join(",", a.Pids.Select(p => $"{p} {Build(p)}"))}{(log is not null ? " (took the join)" : "")}");
-            a.Log = log ?? a.Pids.Select(ClientLog.For).FirstOrDefault(l => l is not null);
+            var claimed = _running.Keys.Where(x => x != a && x.Log is not null).Select(x => x.Log!.FilePath).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            a.Log = log ?? a.Pids.Select(p => ClientLog.For(p, claimed)).FirstOrDefault(l => l is not null);
         }
         finally { _launchGate.Release(); }
 
@@ -135,6 +146,8 @@ public class Supervisor
             if (pending is not null && DateTime.UtcNow - pendingAt > TimeSpan.FromSeconds(25)) return pending;
 
             if (++tick % 3 != 0) continue;
+            a.MemoryBytes = ClientMemory(a.Pids);
+            a.NotifyTelemetry();
             switch (await TryInGame(a))
             {
                 case true: misses = 0; if (pending is null) a.Report("In game", Kind.Good); break;
@@ -166,6 +179,15 @@ public class Supervisor
     {
         try { using var p = Process.GetProcessById(pid); return Path.GetFileName(Path.GetDirectoryName(p.MainModule?.FileName)) ?? "?"; }
         catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { return "?"; }
+    }
+
+    static long ClientMemory(int[] pids)
+    {
+        long total = 0;
+        foreach (var pid in pids)
+            try { using var p = Process.GetProcessById(pid); if (!p.HasExited && p.ProcessName == "RobloxPlayerBeta") total += p.WorkingSet64; }
+            catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { }
+        return total;
     }
 
     static bool IsDead(int pid)

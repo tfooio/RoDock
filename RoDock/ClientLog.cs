@@ -23,7 +23,16 @@ public class ClientLog
     readonly string _path;
     long _pos;
 
+    public string FilePath => _path;
+
     internal ClientLog(string path) => _path = path;
+
+    /// Skips directly to the current end of the file without allocating/reading prior megabytes.
+    public void SeekToEnd()
+    {
+        try { if (File.Exists(_path)) _pos = new FileInfo(_path).Length; }
+        catch (IOException) { }
+    }
 
     static readonly TimeSpan TeleportWindow = TimeSpan.FromSeconds(15);
     DateTime _lastJoin = DateTime.MinValue;
@@ -55,15 +64,18 @@ public class ClientLog
         }
     }
 
+    public static ClientLog? For(int pid) => For(pid, null);
+
     /// The log of a client we started: the file whose start time (it is in the file name) is closest to the process start.
-    public static ClientLog? For(int pid)
+    /// Pass `excludePaths` to avoid binding two alts to the same log file when launches overlap.
+    public static ClientLog? For(int pid, ISet<string>? excludePaths)
     {
         try
         {
             using var p = Process.GetProcessById(pid);
             var started = p.StartTime.ToUniversalTime();
             return Directory.EnumerateFiles(Dir, "*_Player_*_last.log")
-                .Where(f => !f.Contains("CrashHandler"))
+                .Where(f => !f.Contains("CrashHandler") && (excludePaths is null || !excludePaths.Contains(f)))
                 .Select(f => (File: f, Gap: Stamp(f) is { } t ? Math.Abs((t - started).TotalSeconds) : double.MaxValue))
                 .Where(x => x.Gap < 20)
                 .OrderBy(x => x.Gap)
