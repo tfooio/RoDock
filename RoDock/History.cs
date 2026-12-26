@@ -47,14 +47,15 @@ public class History
     }
 
     /// Average number of accounts in game during each of the last `count` hours, oldest first (the current hour is averaged over the minutes so far).
-    public double[] Hourly(int count)
+    /// Pass `users` to leave out accounts that were removed since.
+    public double[] Hourly(int count, ICollection<long>? users = null)
     {
         var now = DateTime.UtcNow;
         var cur = HourOf(now);
         return Enumerable.Range(0, count).Select(i =>
         {
             var h = cur - (count - 1 - i);
-            var minutes = _hours.TryGetValue(h, out var b) ? b.Minutes.Values.Sum() : 0;
+            var minutes = _hours.TryGetValue(h, out var b) ? b.Minutes.Where(m => users is null || users.Contains(m.Key)).Sum(m => m.Value) : 0;
             return minutes / (h == cur ? Math.Max(1.0, now.Minute + 1) : 60.0);
         }).ToArray();
     }

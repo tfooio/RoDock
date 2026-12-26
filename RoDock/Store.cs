@@ -12,7 +12,9 @@ public static class Vault
     public static void Write<T>(string path, T value)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        File.WriteAllBytes(path, ProtectedData.Protect(JsonSerializer.SerializeToUtf8Bytes(value), null, DataProtectionScope.CurrentUser));
+        // Write next to it, then swap: a write that fails partway must not empty the only copy of the accounts.
+        File.WriteAllBytes(path + ".tmp", ProtectedData.Protect(JsonSerializer.SerializeToUtf8Bytes(value), null, DataProtectionScope.CurrentUser));
+        File.Move(path + ".tmp", path, overwrite: true);
     }
 }
 

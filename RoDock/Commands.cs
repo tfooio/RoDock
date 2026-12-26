@@ -14,7 +14,8 @@ public class Commands(IList<Account> accounts, Supervisor supervisor)
         switch (command)
         {
             case "status":
-                return accounts.Count == 0 ? "No accounts yet." : string.Join("\n", accounts.Select(a => $"{Icon(a.StatusKind)} **{a.Name}**: {a.Status}"));
+                var text = accounts.Count == 0 ? "No accounts yet." : string.Join("\n", accounts.Select(a => $"{Icon(a.StatusKind)} **{a.Name}**: {a.Status}"));
+                return text.Length <= 2000 ? text : text[..1999] + "…"; // Discord refuses longer messages, so there would be no reply at all
             case "startall":
                 foreach (var a in accounts) supervisor.Start(a);
                 return $"Starting {accounts.Count} account(s).";
