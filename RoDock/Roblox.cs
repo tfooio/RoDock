@@ -29,7 +29,7 @@ public class RobloxNotInstalledException() : Exception("Roblox is not installed.
 public static class Roblox
 {
     // Redirects are followed by hand in Send() so the cookie can never be forwarded to a non-Roblox host.
-    static readonly HttpClient Http = new(new HttpClientHandler { UseCookies = false, AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(20) };
+    internal static HttpClient Http = new(new HttpClientHandler { UseCookies = false, AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(20) };
     static readonly ConcurrentDictionary<string, string> Csrf = new();
     static readonly ConcurrentDictionary<long, (string Name, string? Icon, string? Thumb)> Games = new();
     static Mutex? _multi;
@@ -598,7 +598,9 @@ public static class Roblox
             using var g = JsonDocument.Parse(await Http.GetStringAsync($"https://games.roblox.com/v1/games?universeIds={universe}"));
             var name = CleanGameName(g.RootElement.GetProperty("data")[0].GetProperty("name").GetString()!);
             var icon = await ImageUrl($"https://thumbnails.roblox.com/v1/games/icons?universeIds={universe}&returnPolicy=PlaceHolder&size=150x150&format=Png&isCircular=false");
-            return Games[placeId] = (name, icon, await GameThumb(universe));
+            var thumb = await GameThumb(universe);
+            if (icon is not null && thumb is not null) Games[placeId] = (name, icon, thumb); // a picture that failed to load is asked for again next time
+            return (name, icon, thumb);
         }
         catch { return null; }
     }

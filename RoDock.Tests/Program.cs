@@ -319,6 +319,8 @@ Check(!File.ReadAllText(dpath).Contains("SECRET-TOKEN"), "discord file must not 
 Check(Vault.Read<DiscordConfig>(dpath) == new DiscordConfig("SECRET-TOKEN", 42, 7), "discord config round-trip");
 File.Delete(dpath);
 
+await Regressions.Run(Check);
+
 Console.WriteLine("OK");
 
 static void RunPreview(string outDir)

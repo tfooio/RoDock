@@ -383,17 +383,23 @@ public partial class MainWindow : Window
     }
 
     // Share links don't say which game they are for; ask Roblox so the card can show it.
-    async Task ResolveShare(Account a, string shareCode)
+    internal async Task ResolveShare(Account a, string shareCode)
     {
-        try { a.PlaceId = (await Roblox.ResolveShareLink(a.Cookie, shareCode)).PlaceId; }
+        try
+        {
+            var place = (await Roblox.ResolveShareLink(a.Cookie, shareCode)).PlaceId;
+            if (Roblox.ShareCode(a.PrivateServerLink) == shareCode) a.PlaceId = place; // the link may have been replaced meanwhile
+        }
         catch (Exception ex) { ShowToast(ex.Message); }
     }
 
     static async Task LoadAvatar(Account a) => a.AvatarUrl = a.UserId > 0 ? await Roblox.AvatarUrl(a.UserId) : null;
 
-    static async Task LoadGame(Account a)
+    internal static async Task LoadGame(Account a)
     {
-        var info = a.PlaceId > 0 ? await Roblox.GameInfo(a.PlaceId.Value) : null;
+        var place = a.PlaceId;
+        var info = place > 0 ? await Roblox.GameInfo(place.Value) : null;
+        if (a.PlaceId != place) return; // changed meanwhile; the newer lookup fills these in
         a.GameName = info?.Name;
         a.GameIcon = info?.Icon;
         a.GameThumb = info?.Thumb;
@@ -546,7 +552,7 @@ public partial class MainWindow : Window
         YMid.Text = max > 1 ? $"{max / 2.0:0.#}" : "";
 
         // Main chart: accounts in game, hourly average over the last 24 h. A count jumps, so it is drawn as steps.
-        var hourly = _hourly = _history.Hourly(24);
+        var hourly = _hourly = _history.Hourly(24, _accounts.Select(a => a.UserId).ToList());
         double w = LineCanvas.ActualWidth, h = LineCanvas.ActualHeight;
         if (w > 0 && h > 0)
         {
